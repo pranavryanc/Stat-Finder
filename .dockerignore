@@ -1,0 +1,22 @@
+# Keep credentials, local datasets, and generated output out of Docker contexts.
+.git
+.github
+node_modules
+**/node_modules
+.venv
+**/.venv
+__pycache__
+**/__pycache__
+dist
+dist-server
+**/dist
+**/dist-server
+*.tsbuildinfo
+**/*.dump
+.env
+.env.*
+!.env.example
+**/.aws
+**/.ssh
+data/
+historical_nfl_source/
