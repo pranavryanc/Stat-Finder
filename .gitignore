@@ -9,3 +9,6 @@ __pycache__/
 data/historical_nfl/
 historical_nfl_source/
 *.dump
+
+# Installed JavaScript dependencies
+/node_modules/

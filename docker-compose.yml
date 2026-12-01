@@ -4,9 +4,9 @@ services:
     environment:
       POSTGRES_DB: stat_finder
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your local .env file}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - stat_finder_pg:/var/lib/postgresql/data
 volumes:

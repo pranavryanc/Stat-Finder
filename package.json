@@ -18,22 +18,22 @@
     "ingest:nfl": "python3 scripts/ingest_nfl.py --start 1999 --end 2025"
   },
   "dependencies": {
-    "@vitejs/plugin-react": "latest",
-    "vite": "latest",
-    "typescript": "latest",
-    "react": "latest",
-    "react-dom": "latest",
-    "tailwindcss": "latest",
-    "@tailwindcss/vite": "latest",
-    "express": "latest",
-    "pg": "latest"
+    "express": "5.2.1",
+    "pg": "8.23.0"
   },
   "devDependencies": {
-    "@types/react": "latest",
-    "@types/react-dom": "latest",
-    "@types/express": "latest",
-    "@types/pg": "latest",
-    "tsx": "latest",
-    "@types/node": "latest"
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.4",
+    "@types/express": "5.0.6",
+    "@types/pg": "8.23.1",
+    "tsx": "4.23.12",
+    "@types/node": "26.2.0",
+    "vite": "8.4.0",
+    "@vitejs/plugin-react": "6.1.0",
+    "typescript": "7.0.2",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "tailwindcss": "4.3.3",
+    "@tailwindcss/vite": "4.3.3"
   }
 }
