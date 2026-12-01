@@ -30,6 +30,7 @@ type Body = {
   offset?: number
   sortBy?: string
   sortDirection?: 'asc' | 'desc'
+  groupByPlayer?: boolean
 }
 
 const playerCols: Record<string, string> = {
@@ -815,6 +816,64 @@ export async function searchNfl(body: Body) {
   const queryPrefix = useCareerYear
     ? `WITH ${nflCareerSeasonCte} `
     : ''
+
+  if (body.groupByPlayer && body.searchType === 'Player') {
+    const groupedStats = [...new Set((body.conditions ?? [])
+      .filter(condition => condition.operator !== 'any' && playerCols[condition.statistic])
+      .map(condition => condition.statistic))]
+    if (!groupedStats.length) {
+      const meta = (await pool.query('SELECT min(season) min,max(season) max FROM nfl_games')).rows[0]
+      return {
+        total:0,records:[],closest:[],playerTotals:[],matchingPerformances:0,
+        coverage:{
+          startSeason:String(meta.min),endSeason:String(meta.max),startYear:Number(meta.min),endYear:Number(meta.max),limitingStatistic:null,
+          message:'NFL player coverage uses historical game-level statistics for 1970-1998 and nflverse standardized game-level statistics from 1999 onward. Historical field availability varies by statistic.',
+        },
+      }
+    }
+    const totalResult = await pool.query(
+      `${queryPrefix}SELECT count(DISTINCT p.player_id)::int AS count FROM ${table} ${w.sql}`,
+      w.values,
+    )
+    const performanceResult = await pool.query(
+      `${queryPrefix}SELECT count(*)::int AS count FROM ${table} ${w.sql}`,
+      w.values,
+    )
+    const rates = ['completionPercentage','passerRating','yardsPerCarry','yardsPerReception','fieldGoalPct','extraPointPct']
+    const totalsJson = groupedStats.map(key => {
+      const literal = `'${key.replaceAll("'", "''")}'`
+      const aggregate = rates.includes(key) ? `COALESCE(AVG(${playerCols[key]}),0)` : `SUM(COALESCE(${playerCols[key]},0))`
+      return `${literal}, ROUND((${aggregate})::numeric, 2)`
+    }).join(',')
+    const requestedSort = body.sortBy && groupedStats.includes(body.sortBy) ? body.sortBy : groupedStats[0]
+    const sortExpression = rates.includes(requestedSort)
+      ? `COALESCE(AVG(${playerCols[requestedSort]}),0)`
+      : `SUM(COALESCE(${playerCols[requestedSort]},0))`
+    const sortDirection = body.sortDirection === 'asc' ? 'ASC' : 'DESC'
+    const limit = Math.min(body.limit ?? 50, 200)
+    const offset = Math.max(body.offset ?? 0, 0)
+    const rows = await pool.query(
+      `${queryPrefix}SELECT p.player_id::text AS player_id, p.player_name AS player_name, count(*)::int AS games, jsonb_build_object(${totalsJson}) AS stats FROM ${table} ${w.sql} GROUP BY p.player_id,p.player_name ORDER BY ${sortExpression} ${sortDirection} NULLS LAST,p.player_name ASC LIMIT $${w.values.length + 1} OFFSET $${w.values.length + 2}`,
+      [...w.values, limit, offset],
+    )
+    const playerTotals = rows.rows.map(row => ({playerId:String(row.player_id),playerName:row.player_name,games:Number(row.games),stats:row.stats as Record<string,number>}))
+    const meta = (await pool.query('SELECT min(season) min,max(season) max FROM nfl_games')).rows[0]
+    return {
+      total: Number(totalResult.rows[0]?.count ?? 0),
+      records: [],
+      closest: [],
+      coverage: {
+        startSeason: String(meta.min),
+        endSeason: String(meta.max),
+        startYear: Number(meta.min),
+        endYear: Number(meta.max),
+        limitingStatistic: null,
+        message: 'NFL player coverage uses historical game-level statistics for 1970-1998 and nflverse standardized game-level statistics from 1999 onward. Historical field availability varies by statistic.',
+      },
+      playerTotals,
+      matchingPerformances: Number(performanceResult.rows[0]?.count ?? 0),
+    }
+  }
 
   const count = await pool.query(
     `${queryPrefix}

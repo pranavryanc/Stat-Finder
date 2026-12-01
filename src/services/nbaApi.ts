@@ -1,4 +1,4 @@
-import type { ClosestPerformance, GameBoxScore, GameRecord, StatCondition, SearchScope } from '../types/search'
+import type { ClosestPerformance, GameBoxScore, GameRecord, PlayerAggregate, StatCondition, SearchScope } from '../types/search'
 
 type NbaMeta={seasons:string[];teams:string[];players:string[];opponents:string[];positions:string[];counts:{games:number;player_games:number;team_games:number};source:string}
 export type NbaCoverage={startSeason:string;endSeason:string;startYear:number;endYear:number;limitingStatistic:string|null;message:string}
@@ -27,12 +27,13 @@ export type SearchPayload={
   offset:number
   sortBy:string
   sortDirection:SortDirection
+  groupByPlayer?:boolean
 }
 
 const API_BASE=(import.meta.env.VITE_API_BASE_URL??'').replace(/\/$/,'')
 async function json<T>(url:string,init?:RequestInit):Promise<T>{const response=await fetch(url,init);if(!response.ok){const body=await response.json().catch(()=>({}));throw new Error(body.error??`Request failed (${response.status})`)}return response.json()}
 export const getNbaMeta=()=>json<NbaMeta>(`${API_BASE}/api/nba/meta`)
-export const searchNba=(payload:SearchPayload)=>json<{total:number;records:GameRecord[];closest:ClosestPerformance[];coverage:NbaCoverage}>(`${API_BASE}/api/nba/search`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
+export const searchNba=(payload:SearchPayload)=>json<{total:number;records:GameRecord[];closest:ClosestPerformance[];coverage:NbaCoverage;playerTotals?:PlayerAggregate[];matchingPerformances?:number}>(`${API_BASE}/api/nba/search`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
 export const getNbaBoxScore=(gameId:string)=>json<GameBoxScore>(`${API_BASE}/api/nba/games/${gameId}`)
 
 export type NbaCalendarDay={exact:boolean;month:number;day:number;distanceDays:number|null}
@@ -48,4 +49,4 @@ export type NbaQaReport={
 export const getNbaQa=()=>json<NbaQaReport>(`${API_BASE}/api/nba/qa`)
 
 export type AggregateSearchPayload=Omit<SearchPayload,'opponent'|'resultFilter'> & {scope:Exclude<SearchScope,'Game'>}
-export const searchNbaAggregate=(payload:AggregateSearchPayload)=>json<{total:number;records:GameRecord[];closest:ClosestPerformance[];coverage:NbaCoverage}>(`${API_BASE}/api/nba/aggregate-search`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
+export const searchNbaAggregate=(payload:AggregateSearchPayload)=>json<{total:number;records:GameRecord[];closest:ClosestPerformance[];coverage:NbaCoverage;playerTotals?:PlayerAggregate[];matchingPerformances?:number}>(`${API_BASE}/api/nba/aggregate-search`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})

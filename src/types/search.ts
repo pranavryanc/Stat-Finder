@@ -40,6 +40,13 @@ export type GameRecord = {
   stageLabel?: string
 }
 
+export type PlayerAggregate = {
+  playerId: string
+  playerName: string
+  games: number
+  stats: Record<string, number>
+}
+
 export type BoxScoreTeam = {
   team: string
   score: number

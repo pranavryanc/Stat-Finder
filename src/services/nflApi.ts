@@ -2,6 +2,7 @@ import type {
   ClosestPerformance,
   GameBoxScore,
   GameRecord,
+  PlayerAggregate,
   SearchScope,
   StatCondition,
 } from '../types/search'
@@ -52,6 +53,7 @@ export type NflSearchPayload = {
   offset: number
   sortBy: string
   sortDirection: 'asc' | 'desc'
+  groupByPlayer?: boolean
 }
 
 const API_BASE = (
@@ -103,6 +105,8 @@ export const searchNfl = (
     records: GameRecord[]
     closest: ClosestPerformance[]
     coverage: NflCoverage
+    playerTotals?: PlayerAggregate[]
+    matchingPerformances?: number
   }>(
     `${API_BASE}/api/nfl/search`,
     {
@@ -137,6 +141,8 @@ export const searchNflAggregate = (
     records: GameRecord[]
     closest: ClosestPerformance[]
     coverage: NflCoverage
+    playerTotals?: PlayerAggregate[]
+    matchingPerformances?: number
   }>(
     `${API_BASE}/api/nfl/aggregate-search`,
     {

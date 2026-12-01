@@ -25,6 +25,7 @@ type SearchBody = {
   offset?: number
   sortBy?: string
   sortDirection?: 'asc'|'desc'
+  groupByPlayer?: boolean
 }
 
 const playerStats: Record<string,string> = {
@@ -198,6 +199,30 @@ export async function searchWnba(body: SearchBody){
   const from=isPlayer ? `wnba_player_games p JOIN wnba_games g ON g.game_id=p.game_id${useCareerYear?' JOIN career_seasons cy ON cy.player_id=p.player_id AND cy.season=g.season':''}` : `wnba_team_games t JOIN wnba_games g ON g.game_id=t.game_id JOIN wnba_team_games opp ON opp.game_id=t.game_id AND opp.team_id<>t.team_id`
   const entity=isPlayer?'p.player_name':'t.team'; const team=`${alias}.team`; const opponent=`${alias}.opponent`; const json=isPlayer?playerJson:teamJson
   const queryPrefix=useCareerYear?`WITH ${wnbaCareerSeasonCte} `:''
+  if (body.groupByPlayer && isPlayer) {
+    const groupedStats = [...new Set((body.conditions ?? [])
+      .filter(condition => condition.operator !== 'any' && statMap[condition.statistic])
+      .map(condition => condition.statistic))]
+    if (!groupedStats.length) return {total:0,records:[],closest:[],coverage,playerTotals:[],matchingPerformances:0}
+    const totalResult = await pool.query(`${queryPrefix}SELECT count(DISTINCT p.player_id)::int AS count FROM ${from} ${sql}`, values)
+    const performanceResult = await pool.query(`${queryPrefix}SELECT count(*)::int AS count FROM ${from} ${sql}`, values)
+    const rates = ['fieldGoalPct','threePointPct','freeThrowPct']
+    const totalsJson = groupedStats.map(key => {
+      const literal = `'${key.replaceAll("'", "''")}'`
+      const aggregate = rates.includes(key) ? `COALESCE(AVG(${statMap[key]}),0)` : `SUM(COALESCE(${statMap[key]},0))`
+      return `${literal}, ROUND((${aggregate})::numeric, 2)`
+    }).join(',')
+    const requestedSort = body.sortBy && groupedStats.includes(body.sortBy) ? body.sortBy : groupedStats[0]
+    const sortExpression = rates.includes(requestedSort)
+      ? `COALESCE(AVG(${statMap[requestedSort]}),0)`
+      : `SUM(COALESCE(${statMap[requestedSort]},0))`
+    const sortDirection = body.sortDirection === 'asc' ? 'ASC' : 'DESC'
+    const limit = Math.min(body.limit ?? 100, 500)
+    const offset = Math.max(body.offset ?? 0, 0)
+    const rows = await pool.query(`${queryPrefix}SELECT p.player_id::text AS player_id, p.player_name AS player_name, count(*)::int AS games, jsonb_build_object(${totalsJson}) AS stats FROM ${from} ${sql} GROUP BY p.player_id,p.player_name ORDER BY ${sortExpression} ${sortDirection} NULLS LAST,p.player_name ASC LIMIT $${values.length+1} OFFSET $${values.length+2}`,[...values,limit,offset])
+    const playerTotals = rows.rows.map(row => ({playerId:String(row.player_id),playerName:row.player_name,games:Number(row.games),stats:row.stats as Record<string,number>}))
+    return {total:Number(totalResult.rows[0]?.count ?? 0),records:[],closest:[],coverage,playerTotals,matchingPerformances:Number(performanceResult.rows[0]?.count ?? 0)}
+  }
   const count=await pool.query(`${queryPrefix}SELECT count(*)::int AS count FROM ${from} ${sql}`,values)
   const sortColumns:Record<string,string>={date:'g.game_date',entity:entity,team:team,opponent:opponent,season:'g.season',result:`CASE WHEN ${alias}.team = g.home_team THEN g.home_score-g.away_score ELSE g.away_score-g.home_score END`,...statMap}
   const sortColumn=sortColumns[body.sortBy??'date']??'g.game_date'
