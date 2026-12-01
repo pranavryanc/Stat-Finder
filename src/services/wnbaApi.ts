@@ -2,6 +2,7 @@ import type {
   ClosestPerformance,
   GameBoxScore,
   GameRecord,
+  PlayerAggregate,
   StatCondition,
   SearchScope,
 } from '../types/search'
@@ -55,6 +56,7 @@ export type SearchPayload = {
   offset: number
   sortBy: string
   sortDirection: SortDirection
+  groupByPlayer?: boolean
 }
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
@@ -79,6 +81,8 @@ export const searchWnba = (payload: SearchPayload) =>
     records: GameRecord[]
     closest: ClosestPerformance[]
     coverage: WnbaCoverage
+    playerTotals?: PlayerAggregate[]
+    matchingPerformances?: number
   }>(`${API_BASE}/api/wnba/search`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -153,6 +157,8 @@ export const searchWnbaAggregate = (payload: AggregateSearchPayload) =>
     records: GameRecord[]
     closest: ClosestPerformance[]
     coverage: WnbaCoverage
+    playerTotals?: PlayerAggregate[]
+    matchingPerformances?: number
   }>(`${API_BASE}/api/wnba/aggregate-search`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

@@ -18,7 +18,7 @@ import { ShareResultModal, type ShareResultData } from './components/ShareResult
 import { matchesCondition } from './lib/searchEngine'
 import { loadSearchHistory, prependSearchHistory, saveSearchHistory, type SearchHistoryEntry } from './lib/searchHistory'
 import { classifyRarity, type RarityKey } from './config/rarity'
-import type { ClosestPerformance, GameBoxScore, GameRecord, GameStage, SearchScope, SearchType, Sport, StatCondition } from './types/search'
+import type { ClosestPerformance, GameBoxScore, GameRecord, GameStage, PlayerAggregate, SearchScope, SearchType, Sport, StatCondition } from './types/search'
 
 function pill(active: boolean) {
   return `rounded-xl px-4 py-2.5 text-sm font-semibold transition ${active ? 'bg-cyan-400 text-slate-950 shadow-lg shadow-cyan-500/20' : 'bg-white/5 text-slate-300 hover:bg-white/10'}`
@@ -127,6 +127,9 @@ export default function App() {
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc')
   const [page, setPage] = useState(0)
   const [totalResults, setTotalResults] = useState(0)
+  const [aggregateByPlayer, setAggregateByPlayer] = useState(false)
+  const [playerTotals, setPlayerTotals] = useState<PlayerAggregate[] | null>(null)
+  const [matchingPerformances, setMatchingPerformances] = useState(0)
   const [conditions, setConditions] = useState<StatCondition[]>([])
   const [results, setResults] = useState<GameRecord[] | null>(null)
   const [selectedPerformance, setSelectedPerformance] = useState<GameRecord | null>(null)
@@ -193,6 +196,11 @@ export default function App() {
   ], [defs, searchType, searchScope])
   const closest: ClosestPerformance[] = results?.length === 0 ? nbaClosest : []
   const rarity = results !== null && hasStatConditions ? classifyRarity(totalResults) : null
+  const showPlayerTotals = aggregateByPlayer && searchType === 'Player' && searchScope === 'Game'
+  const displayedResultCount = showPlayerTotals ? (playerTotals?.length ?? 0) : (results?.length ?? 0)
+  const hasDisplayedResults = displayedResultCount > 0
+  const groupedSortCondition = activeConditions.find(condition => condition.statistic === sortBy) ?? activeConditions[0]
+  const rateStatistics = new Set(['fieldGoalPct','threePointPct','freeThrowPct','completionPercentage','passerRating','yardsPerCarry','yardsPerReception','extraPointPct'])
   const shareData: ShareResultData = useMemo(() => {
     const opLabel:Record<string,string>={gte:'≥',eq:'=',lte:'≤',between:'BETWEEN'}
     const conditionLines=activeConditions.map(c=>{
@@ -278,6 +286,9 @@ export default function App() {
     setPage(0)
     setTotalResults(0)
     setResults(null)
+    setAggregateByPlayer(false)
+    setPlayerTotals(null)
+    setMatchingPerformances(0)
     setNbaClosest([])
     setNbaCoverage(null)
     setDataError('')
@@ -302,6 +313,7 @@ export default function App() {
           : 'date'
     )
     setSortDirection('desc'); setPage(0); setTotalResults(0); setResults(null); setNbaClosest([]); setNbaCoverage(null); setSelectedPerformance(null); setSelectedBoxScore(null)
+    setAggregateByPlayer(false); setPlayerTotals(null); setMatchingPerformances(0)
     if (nextScope !== 'Game') setGameStage('Regular Season')
   }
 
@@ -386,13 +398,13 @@ export default function App() {
     setSearchHistory(previous => prependSearchHistory(previous, entry))
   }
 
-  const fetchResults = async (nextPage = page, nextSortBy = sortBy, nextSortDirection = sortDirection, shouldScroll = false, recordHistory = false) => {
+  const fetchResults = async (nextPage = page, nextSortBy = sortBy, nextSortDirection = sortDirection, shouldScroll = false, recordHistory = false, groupPlayers = aggregateByPlayer) => {
     setSelectedPerformance(null)
     setSelectedBoxScore(null)
     setDataError('')
     try {
       setLoading(true)
-      const commonGamePayload={ searchType, gameStage, seasonOperator, seasonValue, seasonSecondValue, careerYearOperator, careerYearValue, careerYearSecondValue, team: teamFilter, opponent: opponentFilter, player: searchType === 'Player' ? playerFilter : 'Any', position: searchType === 'Player' ? positionFilter : 'Any', resultFilter, dayOfWeek: dayOfWeekFilter, month: monthFilter, specificDate: specificDateFilter, playoffRound: playoffRoundFilter, periodFilter: nflPeriodFilter, conditions: currentConditions, limit:PAGE_SIZE, offset:nextPage*PAGE_SIZE, sortBy:nextSortBy, sortDirection:nextSortDirection }
+      const commonGamePayload={ searchType, gameStage, seasonOperator, seasonValue, seasonSecondValue, careerYearOperator, careerYearValue, careerYearSecondValue, team: teamFilter, opponent: opponentFilter, player: searchType === 'Player' ? playerFilter : 'Any', position: searchType === 'Player' ? positionFilter : 'Any', resultFilter, dayOfWeek: dayOfWeekFilter, month: monthFilter, specificDate: specificDateFilter, playoffRound: playoffRoundFilter, periodFilter: nflPeriodFilter, conditions: currentConditions, limit:PAGE_SIZE, offset:nextPage*PAGE_SIZE, sortBy:nextSortBy, sortDirection:nextSortDirection, groupByPlayer:groupPlayers && searchType === 'Player' && searchScope === 'Game' }
       const commonAggregatePayload={ scope:searchScope as Exclude<SearchScope,'Game'>, searchType, gameStage, seasonOperator, seasonValue, seasonSecondValue, careerYearOperator, careerYearValue, careerYearSecondValue, team:teamFilter, player:searchType==='Player'?playerFilter:'Any', position:searchType==='Player'?positionFilter:'Any', dayOfWeek:dayOfWeekFilter, month:monthFilter, specificDate:specificDateFilter, playoffRound:playoffRoundFilter, periodFilter:nflPeriodFilter, conditions:currentConditions, limit:PAGE_SIZE, offset:nextPage*PAGE_SIZE, sortBy:nextSortBy, sortDirection:nextSortDirection }
       const response = sport === 'NBA'
         ? (searchScope === 'Game' ? await searchNba(commonGamePayload) : await searchNbaAggregate(commonAggregatePayload))
@@ -400,6 +412,8 @@ export default function App() {
           ? (searchScope === 'Game' ? await searchWnba(commonGamePayload) : await searchWnbaAggregate(commonAggregatePayload))
           : (searchScope === 'Game' ? await searchNfl(commonGamePayload) : await searchNflAggregate(commonAggregatePayload))
       setResults(response.records)
+      setPlayerTotals(groupPlayers && searchType === 'Player' && searchScope === 'Game' ? response.playerTotals ?? [] : null)
+      setMatchingPerformances(response.matchingPerformances ?? 0)
       setTotalResults(response.total)
       setNbaClosest(response.closest ?? [])
       setNbaCoverage(response.coverage ?? null)
@@ -408,6 +422,8 @@ export default function App() {
       if (shouldScroll) requestAnimationFrame(() => resultsRef.current?.scrollIntoView({behavior:'smooth',block:'start'}))
     } catch (error) {
       setResults(null)
+      setPlayerTotals(null)
+      setMatchingPerformances(0)
       setTotalResults(0)
       setDataError(error instanceof Error ? error.message : `${sport} search failed`)
     } finally { setLoading(false) }
@@ -427,6 +443,11 @@ export default function App() {
   const changeSortDirection = async (nextDirection:SortDirection) => {
     setSortDirection(nextDirection)
     if (results !== null) await fetchResults(0,sortBy,nextDirection,false)
+  }
+
+  const changeAggregateByPlayer = async (enabled:boolean) => {
+    setAggregateByPlayer(enabled)
+    if (results !== null) await fetchResults(0,sortBy,sortDirection,false,false,enabled)
   }
 
   const changePage = async (nextPage:number) => {
@@ -468,6 +489,9 @@ export default function App() {
     setPage(0)
     setTotalResults(0)
     setResults(null)
+    setAggregateByPlayer(false)
+    setPlayerTotals(null)
+    setMatchingPerformances(0)
     setNbaClosest([])
     setNbaCoverage(null)
     setDataError('')
@@ -757,24 +781,23 @@ export default function App() {
         </div>
 
         {results !== null && <section ref={resultsRef} className="mt-7 scroll-mt-24 rounded-2xl border border-white/10 bg-white/[.035] p-4 md:p-6">
-          {results.length > 0 ? <>
-            <div className="flex flex-wrap items-end justify-between gap-3"><div><div className="text-xs font-bold uppercase tracking-widest text-cyan-300">{hasStatConditions?'Search Results':'Browse Results'}</div><div className="mt-1 flex flex-wrap items-center gap-3"><h2 className="text-2xl font-black sm:text-3xl">{totalResults.toLocaleString()} {totalResults === 1 ? searchScope : `${searchScope} Performances`} Found</h2>{rarity && <RarityBadge rarityKey={rarity.key} label={rarity.label} />}</div>{!hasStatConditions&&<p className="mt-2 text-sm text-slate-500">Showing all performances that match the selected non-stat filters. Add a stat condition anytime to calculate rarity.</p>}{nbaCoverage && <p className="mt-2 text-sm text-slate-500">Historical coverage for this search: <span className="font-bold text-slate-300">{nbaCoverage.startSeason} – {nbaCoverage.endSeason}</span>.</p>}</div><div className="flex w-full flex-wrap items-center gap-2 sm:w-auto"><button onClick={()=>setShareOpen(true)} className="rounded-xl border border-cyan-400/20 bg-cyan-400/[.07] px-3 py-2 text-xs font-black text-cyan-200 hover:bg-cyan-400/[.12]">Share Result</button><div className="max-w-full rounded-full bg-white/5 px-3 py-1.5 text-[11px] font-semibold text-slate-400 sm:text-xs">{sport === 'NBA' ? 'NBA Stats database' : sport === 'WNBA' ? 'WNBA Stats database' : 'Historical NFL + nflverse database'}</div></div></div>
+          {hasDisplayedResults ? <>
+            <div className="flex flex-wrap items-end justify-between gap-3"><div><div className="text-xs font-bold uppercase tracking-widest text-cyan-300">{showPlayerTotals?'Grouped Search Results':hasStatConditions?'Search Results':'Browse Results'}</div><div className="mt-1 flex flex-wrap items-center gap-3"><h2 className="text-2xl font-black sm:text-3xl">{totalResults.toLocaleString()} {showPlayerTotals ? (totalResults === 1 ? 'Player' : 'Players') : totalResults === 1 ? searchScope : `${searchScope} Performances`} Found</h2>{rarity && !showPlayerTotals && <RarityBadge rarityKey={rarity.key} label={rarity.label} />}</div>{showPlayerTotals ? <p className="mt-2 text-sm text-slate-500">Totals are calculated across {matchingPerformances.toLocaleString()} matching game performances. Rate stats show their per-game average.</p> : !hasStatConditions&&<p className="mt-2 text-sm text-slate-500">Showing all performances that match the selected non-stat filters. Add a stat condition anytime to calculate rarity.</p>}{nbaCoverage && <p className="mt-2 text-sm text-slate-500">Historical coverage for this search: <span className="font-bold text-slate-300">{nbaCoverage.startSeason} – {nbaCoverage.endSeason}</span>.</p>}</div><div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">{searchType==='Player'&&searchScope==='Game'&&<label className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold ${hasStatConditions?'cursor-pointer border-cyan-400/20 bg-cyan-400/[.07] text-cyan-200':'cursor-not-allowed border-white/10 bg-white/[.03] text-slate-500'}`}><input type="checkbox" checked={aggregateByPlayer} disabled={!hasStatConditions||loading} onChange={event=>changeAggregateByPlayer(event.target.checked)} className="accent-cyan-400"/>Aggregate by player</label>}<button onClick={()=>setShareOpen(true)} className="rounded-xl border border-cyan-400/20 bg-cyan-400/[.07] px-3 py-2 text-xs font-black text-cyan-200 hover:bg-cyan-400/[.12]">Share Result</button><div className="max-w-full rounded-full bg-white/5 px-3 py-1.5 text-[11px] font-semibold text-slate-400 sm:text-xs">{sport === 'NBA' ? 'NBA Stats database' : sport === 'WNBA' ? 'WNBA Stats database' : 'Historical NFL + nflverse database'}</div></div></div>
             <div className="mt-4 flex flex-col gap-3 rounded-2xl border border-white/8 bg-black/20 p-3 sm:flex-row sm:items-end sm:justify-between">
-              <div><div className="text-xs font-bold uppercase tracking-wider text-slate-500">Showing</div><div className="mt-1 text-sm font-semibold text-slate-300">{(page*PAGE_SIZE+1).toLocaleString()}–{Math.min((page+1)*PAGE_SIZE,totalResults).toLocaleString()} of {totalResults.toLocaleString()}</div></div>
+              <div><div className="text-xs font-bold uppercase tracking-wider text-slate-500">Showing {showPlayerTotals?'players':'performances'}</div><div className="mt-1 text-sm font-semibold text-slate-300">{(page*PAGE_SIZE+1).toLocaleString()}–{Math.min((page+1)*PAGE_SIZE,totalResults).toLocaleString()} of {totalResults.toLocaleString()}</div></div>
               <div className="flex flex-col gap-2 sm:flex-row">
-                <label className="text-xs font-semibold text-slate-400">Sort by<select value={sortBy} onChange={e=>changeSort(e.target.value)} className="mt-1 block min-w-44 rounded-xl border border-white/10 bg-[#0b1424] px-3 py-2.5 text-sm font-semibold text-slate-100 outline-none focus:border-cyan-400/50">{sortOptions.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
-                <label className="text-xs font-semibold text-slate-400">Order<select value={sortDirection} onChange={e=>changeSortDirection(e.target.value as SortDirection)} className="mt-1 block rounded-xl border border-white/10 bg-[#0b1424] px-3 py-2.5 text-sm font-semibold text-slate-100 outline-none focus:border-cyan-400/50"><option value="desc">Highest / Newest</option><option value="asc">Lowest / Oldest</option></select></label>
+                {showPlayerTotals ? <div className="self-center text-xs font-semibold text-slate-400">Ranked by {defs.find(definition=>definition.key===groupedSortCondition?.statistic)?.label ?? 'selected stat'} {rateStatistics.has(groupedSortCondition?.statistic ?? '')?'average':'total'}</div> : <label className="text-xs font-semibold text-slate-400">Sort by<select value={sortBy} onChange={e=>changeSort(e.target.value)} className="mt-1 block min-w-44 rounded-xl border border-white/10 bg-[#0b1424] px-3 py-2.5 text-sm font-semibold text-slate-100 outline-none focus:border-cyan-400/50">{sortOptions.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select></label>}
+                <label className="text-xs font-semibold text-slate-400">Order<select value={sortDirection} onChange={e=>changeSortDirection(e.target.value as SortDirection)} className="mt-1 block rounded-xl border border-white/10 bg-[#0b1424] px-3 py-2.5 text-sm font-semibold text-slate-100 outline-none focus:border-cyan-400/50"><option value="desc">{showPlayerTotals?`Highest ${rateStatistics.has(groupedSortCondition?.statistic ?? '')?'average':'total'}`:'Highest / Newest'}</option><option value="asc">{showPlayerTotals?`Lowest ${rateStatistics.has(groupedSortCondition?.statistic ?? '')?'average':'total'}`:'Lowest / Oldest'}</option></select></label>
               </div>
             </div>
             <ActiveFilters conditions={activeConditions} defs={defs} gameStage={gameStage} seasonOperator={seasonOperator} seasonValue={seasonValue} seasonSecondValue={seasonSecondValue} careerYearOperator={searchType==='Player'?careerYearOperator:'Any'} careerYearValue={careerYearValue} careerYearSecondValue={careerYearSecondValue} dayOfWeek={dayOfWeekFilter} month={monthFilter} specificDate={specificDateFilter} playoffRound={(sport==='NBA'||sport==='WNBA')?playoffRoundFilter:'Any'} periodFilter={sport==='NFL'?nflPeriodFilter:'Any'} team={teamFilter} opponent={opponentFilter} player={searchType==='Player'?playerFilter:'Any'} position={searchType==='Player'?positionFilter:'Any'} result={resultFilter} onClearStat={stat=>setConditions(prev=>prev.filter(c=>c.statistic!==stat))} onClearGameStage={()=>setGameStage('Any')} onClearSeason={()=>{setSeasonOperator('Any');setSeasonValue('');setSeasonSecondValue('')}} onClearCareerYear={()=>{setCareerYearOperator('Any');setCareerYearValue('');setCareerYearSecondValue('')}} onClearDayOfWeek={()=>setDayOfWeekFilter('Any')} onClearMonth={()=>setMonthFilter('Any')} onClearSpecificDate={()=>setSpecificDateFilter('')} onClearPlayoffRound={()=>setPlayoffRoundFilter('Any')} onClearPeriodFilter={()=>setNflPeriodFilter('Any')} onClearTeam={()=>setTeamFilter('Any')} onClearOpponent={()=>setOpponentFilter('Any')} onClearPlayer={()=>setPlayerFilter('Any')} onClearPosition={()=>setPositionFilter('Any')} onClearResult={()=>setResultFilter('Any')} />
-            <p className="mt-3 text-sm text-slate-500">Select any performance to view details, then open the full game box score.</p>
-            <div className="mt-5 grid gap-3">{results.map(record => <ResultCard key={record.id} record={record} conditions={activeConditions} defs={defs} sortBy={sortBy} sortLabel={sortOptions.find(option => option.value === sortBy)?.label ?? 'Date'} onOpen={setSelectedPerformance} />)}</div>
+            {showPlayerTotals ? <PlayerTotalsTable rows={playerTotals ?? []} conditions={activeConditions} defs={defs} rateStatistics={rateStatistics} /> : <><p className="mt-3 text-sm text-slate-500">Select any performance to view details, then open the full game box score.</p><div className="mt-5 grid gap-3">{results.map(record => <ResultCard key={record.id} record={record} conditions={activeConditions} defs={defs} sortBy={sortBy} sortLabel={sortOptions.find(option => option.value === sortBy)?.label ?? 'Date'} onOpen={setSelectedPerformance} />)}</div></>}
             {totalResults > PAGE_SIZE && <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/8 pt-5"><button disabled={page===0||loading} onClick={()=>changePage(page-1)} className="flex-1 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-bold text-slate-300 disabled:cursor-not-allowed disabled:opacity-35 sm:flex-none">← Previous</button><div className="text-sm font-semibold text-slate-400">Page {page+1} of {Math.ceil(totalResults/PAGE_SIZE).toLocaleString()}</div><button disabled={(page+1)*PAGE_SIZE>=totalResults||loading} onClick={()=>changePage(page+1)} className="flex-1 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-bold text-slate-300 disabled:cursor-not-allowed disabled:opacity-35 sm:flex-none">Next →</button></div>}
           </> : <>
-            {hasStatConditions ? <>
+            {loading ? <div className="rounded-2xl border border-white/10 bg-white/[.035] p-6 text-center text-sm font-semibold text-slate-400">{showPlayerTotals?'Calculating player totals…':'Loading performances…'}</div> : hasStatConditions && !showPlayerTotals ? <>
               <div className="rounded-2xl border border-amber-400/20 bg-amber-300/[.06] p-5"><div className="flex flex-wrap items-start justify-between gap-3"><div><div className="flex flex-wrap items-center gap-3"><div className="text-xs font-bold uppercase tracking-[.2em] text-amber-300">Never Done — Within Search Coverage</div>{rarity && <RarityBadge rarityKey={rarity.key} label={rarity.label} />}</div><h2 className="mt-2 text-3xl font-black">No exact match</h2></div><button onClick={()=>setShareOpen(true)} className="rounded-xl border border-amber-300/20 bg-amber-300/[.07] px-3 py-2 text-xs font-black text-amber-200 hover:bg-amber-300/[.12]">Share Result</button></div><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">No {searchScope.toLowerCase()} {searchType.toLowerCase()} performance in the {sport !== 'NFL' ? `valid historical coverage for this search${nbaCoverage ? ` (${nbaCoverage.startSeason} – ${nbaCoverage.endSeason})` : ''}` : `loaded NFL historical coverage${nbaCoverage ? ` (${nbaCoverage.startSeason} – ${nbaCoverage.endSeason})` : ''}`} satisfies every active condition and game filter.</p></div>
               <div className="mt-6"><div className="flex flex-wrap items-end justify-between gap-3"><div><h3 className="text-xl font-bold">Closest {searchScope} Performances</h3><p className="mt-1 text-sm text-slate-500">Ranked across the full valid search coverage using stat-normalized distance, so misses are scaled to the statistic rather than treated as equal raw-unit differences.</p></div>{closest[0]&&<div className="rounded-xl border border-cyan-400/15 bg-cyan-400/[.06] px-3 py-2 text-xs text-slate-400"><span className="font-black text-cyan-300">Best match: {closest[0].similarity}%</span> • {closest[0].conditionsMet}/{closest[0].conditionCount} conditions met</div>}</div><div className="mt-4 grid gap-3">{closest.map(item => <ResultCard key={item.record.id} record={item.record} conditions={activeConditions} defs={defs} closestInfo={item} sortBy={sortBy} sortLabel={sortOptions.find(option => option.value === sortBy)?.label ?? 'Date'} onOpen={setSelectedPerformance} />)}</div></div>
-            </> : <div className="rounded-2xl border border-white/10 bg-white/[.035] p-6 text-center"><div className="text-xs font-bold uppercase tracking-[.18em] text-slate-500">No performances found</div><h2 className="mt-2 text-2xl font-black">No records match these filters</h2><p className="mx-auto mt-2 max-w-2xl text-sm leading-6 text-slate-400">There are no {searchScope.toLowerCase()} {searchType.toLowerCase()} performances matching the selected non-stat filters. Clear or broaden a filter and search again.</p></div>}
+            </> : <div className="rounded-2xl border border-white/10 bg-white/[.035] p-6 text-center"><div className="text-xs font-bold uppercase tracking-[.18em] text-slate-500">{showPlayerTotals?'No players found':'No performances found'}</div><h2 className="mt-2 text-2xl font-black">{showPlayerTotals?'No players match these filters':'No records match these filters'}</h2><p className="mx-auto mt-2 max-w-2xl text-sm leading-6 text-slate-400">There are no {showPlayerTotals?'players with matching game performances':`${searchScope.toLowerCase()} ${searchType.toLowerCase()} performances`} matching the selected filters. Clear or broaden a filter and search again.</p></div>}
           </>}
         </section>}
         </>}
@@ -926,6 +949,16 @@ function ResultCard({ record, conditions, defs, closestInfo, sortBy, sortLabel, 
     {sortBy !== 'date' && <div className="mt-3 inline-flex items-center gap-2 rounded-xl border border-cyan-400/15 bg-cyan-400/[.06] px-3 py-2 text-sm"><span className="text-xs font-bold uppercase tracking-wider text-slate-500">Sorted by {sortLabel}</span><span className="font-black text-cyan-200">{sortValue ?? '—'}</span></div>}
     <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{conditions.map(c => { const actual=record.stats[c.statistic]; const met=matchesCondition(actual,c); const explanation=closestInfo?.explanations.find(item=>item.statistic===c.statistic); return <div key={c.statistic} className="rounded-xl bg-white/[.045] px-3 py-2"><div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{defs.find(d=>d.key===c.statistic)?.label}</div><div className="mt-0.5 flex items-center gap-2 font-bold"><span>{actual ?? '—'}</span>{closestInfo && <span className={met?'text-emerald-300':'text-rose-300'}>{met?'✓':'✕'}</span>}</div>{closestInfo && explanation && <div className={`mt-1 text-[11px] leading-4 ${explanation.met?'text-emerald-300/80':'text-rose-300/80'}`}>{explanation.met ? `Met ${explanation.targetText}` : explanation.missText}</div>}</div> })}</div>
   </button>
+}
+
+function PlayerTotalsTable({ rows, conditions, defs, rateStatistics }: { rows: PlayerAggregate[]; conditions: StatCondition[]; defs: {key:string;label:string}[]; rateStatistics: Set<string> }) {
+  const formatValue = (value:number) => Number.isInteger(value) ? value.toLocaleString() : value.toLocaleString(undefined,{maximumFractionDigits:2})
+  return <div className="mt-5 overflow-x-auto rounded-2xl border border-white/8 bg-black/20">
+    <table className="w-full min-w-max text-left text-sm">
+      <thead className="bg-white/[.035] text-[11px] font-bold uppercase tracking-wider text-slate-500"><tr><th className="px-4 py-3">Player</th><th className="px-4 py-3 text-right">Matching Games</th>{conditions.map(condition=>{const label=defs.find(definition=>definition.key===condition.statistic)?.label??condition.statistic;return <th key={condition.statistic} className="px-4 py-3 text-right">{rateStatistics.has(condition.statistic)?`Avg. ${label}`:`Total ${label}`}</th>})}</tr></thead>
+      <tbody className="divide-y divide-white/5">{rows.map(row=><tr key={row.playerId} className="hover:bg-white/[.025]"><th scope="row" className="whitespace-nowrap px-4 py-3 font-bold text-slate-100">{row.playerName}</th><td className="px-4 py-3 text-right tabular-nums text-slate-400">{row.games.toLocaleString()}</td>{conditions.map(condition=><td key={condition.statistic} className="px-4 py-3 text-right font-semibold tabular-nums text-cyan-200">{row.stats[condition.statistic] === undefined ? '—' : formatValue(row.stats[condition.statistic])}</td>)}</tr>)}</tbody>
+    </table>
+  </div>
 }
 
 function RarityBadge({ rarityKey, label }: { rarityKey:RarityKey; label:string }) {
