@@ -1,4 +1,4 @@
-import express from 'express'
+import express, { type NextFunction, type Request, type Response } from 'express'
 import { pool } from './db.js'
 
 import {
@@ -31,16 +31,77 @@ import { searchWnbaAggregate } from './wnbaAggregateRepository.js'
 const app = express()
 const port = Number(process.env.PORT ?? 8787)
 const allowedOrigin = process.env.ALLOWED_ORIGIN?.trim()
+const configuredProxyHops = process.env.TRUST_PROXY_HOPS
+const proxyHops = configuredProxyHops ? Number(configuredProxyHops) : 0
 
-app.use((req, res, next) => {
-  if (allowedOrigin) {
-    res.setHeader('Access-Control-Allow-Origin', allowedOrigin)
-    res.setHeader('Vary', 'Origin')
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
-    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
+if (!Number.isInteger(proxyHops) || proxyHops < 0) {
+  throw new Error('TRUST_PROXY_HOPS must be a non-negative integer.')
+}
+
+app.set('trust proxy', proxyHops)
+app.disable('x-powered-by')
+
+const requestBuckets = new Map<string, { count: number; resetAt: number }>()
+const rateLimit = (scope: string, maxRequests: number, windowMs: number) =>
+  (req: Request, res: Response, next: NextFunction) => {
+    const now = Date.now()
+    const key = scope + ':' + (req.ip || req.socket.remoteAddress || 'unknown')
+    let bucket = requestBuckets.get(key)
+
+    if (!bucket || bucket.resetAt <= now) {
+      bucket = { count: 0, resetAt: now + windowMs }
+      requestBuckets.set(key, bucket)
+    }
+
+    if (bucket.count >= maxRequests) {
+      res.setHeader('Retry-After', String(Math.max(1, Math.ceil((bucket.resetAt - now) / 1000))))
+      return res.status(429).json({ error: 'Too many requests. Please try again later.' })
+    }
+
+    bucket.count += 1
+    res.setHeader('RateLimit-Limit', String(maxRequests))
+    res.setHeader('RateLimit-Remaining', String(Math.max(0, maxRequests - bucket.count)))
+    res.setHeader('RateLimit-Reset', String(Math.ceil(bucket.resetAt / 1000)))
+    next()
   }
 
-  if (req.method === 'OPTIONS') return res.sendStatus(204)
+setInterval(() => {
+  const now = Date.now()
+  for (const [key, bucket] of requestBuckets) {
+    if (bucket.resetAt <= now) requestBuckets.delete(key)
+  }
+}, 60_000).unref()
+
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader('X-Frame-Options', 'DENY')
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
+  next()
+})
+
+app.use('/api', rateLimit('api', 300, 15 * 60_000))
+app.use('/api', (req, res, next) => {
+  if (req.method === 'POST') return rateLimit('search', 120, 15 * 60_000)(req, res, next)
+  next()
+})
+
+app.use((req, res, next) => {
+  const origin = req.get('Origin')
+  if (allowedOrigin && origin === allowedOrigin) {
+    res.setHeader('Access-Control-Allow-Origin', allowedOrigin)
+    res.vary('Origin')
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
+    res.setHeader('Access-Control-Max-Age', '600')
+  }
+
+  if (req.method === 'OPTIONS') {
+    if (origin && (!allowedOrigin || origin !== allowedOrigin)) {
+      return res.status(403).end()
+    }
+    return res.sendStatus(204)
+  }
 
   next()
 })
@@ -108,7 +169,7 @@ app.post('/api/nba/aggregate-search', async (req, res) => {
   } catch (e) {
     console.error(e)
     res.status(500).json({
-      error: e instanceof Error ? e.message : 'NBA aggregate search failed.',
+      error: 'NBA aggregate search failed.',
     })
   }
 })
@@ -189,7 +250,7 @@ app.post('/api/wnba/aggregate-search', async (req, res) => {
   } catch (e) {
     console.error(e)
     res.status(500).json({
-      error: e instanceof Error ? e.message : 'WNBA aggregate search failed.',
+      error: 'WNBA aggregate search failed.',
     })
   }
 })
@@ -273,7 +334,7 @@ app.post('/api/nfl/search', async (req, res) => {
   } catch (e) {
     console.error(e)
     res.status(500).json({
-      error: e instanceof Error ? e.message : 'NFL search failed.',
+      error: 'NFL search failed.',
     })
   }
 })
@@ -284,7 +345,7 @@ app.post('/api/nfl/aggregate-search', async (req, res) => {
   } catch (e) {
     console.error(e)
     res.status(500).json({
-      error: e instanceof Error ? e.message : 'NFL aggregate search failed.',
+      error: 'NFL aggregate search failed.',
     })
   }
 })

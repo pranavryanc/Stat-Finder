@@ -22,10 +22,9 @@ import psycopg
 from nba_api.stats.endpoints import leaguegamelog, boxscoretraditionalv3
 
 
-DB = os.getenv(
-    "DATABASE_URL",
-    "postgresql://postgres:postgres@localhost:5432/stat_finder",
-)
+DB = os.getenv("DATABASE_URL")
+if not DB:
+    raise SystemExit("DATABASE_URL must be set before running this script.")
 
 
 def num(v, default=None):

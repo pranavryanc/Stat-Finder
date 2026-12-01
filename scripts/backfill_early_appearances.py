@@ -11,7 +11,9 @@ import time
 import psycopg
 from nba_api.stats.endpoints import leaguegamelog
 
-DB = os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/stat_finder")
+DB = os.getenv("DATABASE_URL")
+if not DB:
+    raise SystemExit("DATABASE_URL must be set before running this script.")
 
 
 def season_string(start_year: int) -> str:
