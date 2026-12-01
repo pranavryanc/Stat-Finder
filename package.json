@@ -18,7 +18,7 @@
     "ingest:nfl": "python3 scripts/ingest_nfl.py --start 1999 --end 2025"
   },
   "dependencies": {
-    "express": "5.2.1",
+    "express": "5.3.0",
     "pg": "8.23.0"
   },
   "devDependencies": {
