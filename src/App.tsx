@@ -455,11 +455,13 @@ export default function App() {
   const changeAggregateByPlayer = async (enabled:boolean) => {
     setAggregateByPlayer(enabled)
     const groupedOnlySort = ['totalGames','percentGames','matchingGames','totalSeasons','percentSeasons','matchingSeasons']
-    const nextSortBy = enabled && !activeConditions.some(condition=>condition.statistic===sortBy)
-      ? activeConditions[0]?.statistic ?? sortBy
+    const nextSortBy = enabled
+      ? 'matchingGames'
       : !enabled && groupedOnlySort.includes(sortBy) ? 'entity' : sortBy
+    const nextSortDirection = enabled ? 'desc' : sortDirection
     setSortBy(nextSortBy)
-    if (results !== null) await fetchResults(0,nextSortBy,sortDirection,false,false,enabled)
+    setSortDirection(nextSortDirection)
+    if (results !== null) await fetchResults(0,nextSortBy,nextSortDirection,false,false,enabled)
   }
 
   const changePage = async (nextPage:number) => {
