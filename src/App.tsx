@@ -456,7 +456,7 @@ export default function App() {
     setAggregateByPlayer(enabled)
     const groupedOnlySort = ['totalGames','percentGames','matchingGames','totalSeasons','percentSeasons','matchingSeasons']
     const nextSortBy = enabled
-      ? 'matchingGames'
+      ? searchScope === 'Season' ? 'matchingSeasons' : 'matchingGames'
       : !enabled && groupedOnlySort.includes(sortBy) ? 'entity' : sortBy
     const nextSortDirection = enabled ? 'desc' : sortDirection
     setSortBy(nextSortBy)
