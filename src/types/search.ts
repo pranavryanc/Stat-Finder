@@ -44,6 +44,9 @@ export type PlayerAggregate = {
   playerId: string
   playerName: string
   games: number
+  totalGames?: number
+  seasons?: number
+  totalSeasons?: number
   stats: Record<string, number>
 }
 

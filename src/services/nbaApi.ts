@@ -48,5 +48,5 @@ export type NbaQaReport={
 }
 export const getNbaQa=()=>json<NbaQaReport>(`${API_BASE}/api/nba/qa`)
 
-export type AggregateSearchPayload=Omit<SearchPayload,'opponent'|'resultFilter'> & {scope:Exclude<SearchScope,'Game'>}
+export type AggregateSearchPayload=Omit<SearchPayload,'opponent'|'resultFilter'> & {scope:Exclude<SearchScope,'Game'>;groupByPlayer?:boolean}
 export const searchNbaAggregate=(payload:AggregateSearchPayload)=>json<{total:number;records:GameRecord[];closest:ClosestPerformance[];coverage:NbaCoverage;playerTotals?:PlayerAggregate[];matchingPerformances?:number}>(`${API_BASE}/api/nba/aggregate-search`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})

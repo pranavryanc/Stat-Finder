@@ -131,6 +131,7 @@ export type NflAggregatePayload =
     'opponent' | 'resultFilter'
   > & {
     scope: Exclude<SearchScope, 'Game'>
+    groupByPlayer?: boolean
   }
 
 export const searchNflAggregate = (
