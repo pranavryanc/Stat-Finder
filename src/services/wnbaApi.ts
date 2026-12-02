@@ -149,6 +149,7 @@ export type AggregateSearchPayload = Omit<
   'opponent' | 'resultFilter'
 > & {
   scope: Exclude<SearchScope, 'Game'>
+  groupByPlayer?: boolean
 }
 
 export const searchWnbaAggregate = (payload: AggregateSearchPayload) =>

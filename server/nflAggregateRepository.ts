@@ -11,6 +11,7 @@ type Condition = {
 type Body = {
   scope: 'Season' | 'Career'
   searchType: 'Player' | 'Team'
+  groupByPlayer?: boolean
   gameStage?: 'Any' | 'Regular Season' | 'Playoffs'
   seasonOperator?: 'Any' | 'Exactly' | 'Before' | 'After' | 'Between'
   seasonValue?: string
@@ -1218,6 +1219,42 @@ export async function searchNflAggregate(
     useCareerYear
       ? `WITH ${careerSeasonCte}, agg AS (${cte})`
       : `WITH agg AS (${cte})`
+
+  if (body.groupByPlayer && body.searchType === 'Player' && body.scope === 'Season') {
+    const groupedStats = [...new Set((body.conditions ?? [])
+      .filter(c => c.operator !== 'any' && alias[c.statistic])
+      .map(c => c.statistic))]
+    if (!groupedStats.length) return {total:0,records:[],closest:[],coverage:{startSeason:'',endSeason:'',startYear:0,endYear:0,limitingStatistic:null,message:'No grouped stat conditions.'},playerTotals:[],matchingPerformances:0}
+    const rateKeys = new Set(['completionPercentage','passerRating','yardsPerCarry','yardsPerReception','fieldGoalPct','extraPointPct',...groupedStats.filter(key => key.endsWith('PerGame'))])
+    const totalsJson = groupedStats.map(key => `'${key}',ROUND((COALESCE(${rateKeys.has(key) ? `AVG(${alias[key]})` : `SUM(${alias[key]})`},0))::numeric,2)`).join(',')
+    const direction = body.sortDirection === 'asc' ? 'ASC' : 'DESC'
+    const limit = Math.min(body.limit ?? 50, 200)
+    const offset = Math.max(body.offset ?? 0, 0)
+    const eligiblePrefix = useCareerYear
+      ? `WITH ${careerSeasonCte}, agg AS (${cte}), eligible AS (SELECT row_id,entity_name,count(*)::int total_seasons,COALESCE(sum(games_played),0)::int total_games FROM agg GROUP BY row_id,entity_name)`
+      : `WITH agg AS (${cte}), eligible AS (SELECT row_id,entity_name,count(*)::int total_seasons,COALESCE(sum(games_played),0)::int total_games FROM agg GROUP BY row_id,entity_name)`
+    const groupedCondition = condition(body.conditions ?? [], alias, b.values.length)
+    const sortKey = body.sortBy ?? groupedStats[0]
+    const sortExpr = sortKey === 'entity' ? 'p.entity_name'
+      : sortKey === 'totalGames' ? 'max(e.total_games)'
+      : sortKey === 'percentGames' ? 'SUM(p.games_played)::numeric/NULLIF(max(e.total_games),0)'
+      : sortKey === 'matchingGames' ? 'SUM(p.games_played)'
+      : sortKey === 'totalSeasons' ? 'max(e.total_seasons)'
+      : sortKey === 'percentSeasons' ? 'count(*)::numeric/NULLIF(max(e.total_seasons),0)'
+      : sortKey === 'matchingSeasons' ? 'count(*)'
+      : groupedStats.includes(sortKey) ? (rateKeys.has(sortKey) ? `AVG(p.${alias[sortKey]})` : `SUM(p.${alias[sortKey]})`)
+      : (rateKeys.has(groupedStats[0]) ? `AVG(p.${alias[groupedStats[0]]})` : `SUM(p.${alias[groupedStats[0]]})`)
+    const groupedValues = [...b.values, ...groupedCondition.values]
+    const totalResult = await pool.query(`${eligiblePrefix} SELECT count(DISTINCT p.row_id)::int total FROM agg p ${groupedCondition.sql}`, groupedValues)
+    const performanceResult = await pool.query(`${eligiblePrefix} SELECT count(*)::int total FROM agg p ${groupedCondition.sql}`, groupedValues)
+    const rows = await pool.query(`${eligiblePrefix} SELECT p.row_id::text player_id,p.entity_name player_name,count(*)::int seasons,COALESCE(sum(p.games_played),0)::int games,max(e.total_seasons)::int total_seasons,max(e.total_games)::int total_games,jsonb_build_object(${totalsJson}) stats FROM agg p JOIN eligible e ON e.row_id=p.row_id ${groupedCondition.sql} GROUP BY p.row_id,p.entity_name ORDER BY ${sortExpr} ${direction} NULLS LAST,p.entity_name ASC LIMIT $${groupedValues.length+1} OFFSET $${groupedValues.length+2}`, [...groupedValues,limit,offset])
+    const meta = (await pool.query('SELECT min(season) min,max(season) max FROM nfl_games')).rows[0]
+    return {
+      total: Number(totalResult.rows[0]?.total ?? 0), records: [], closest: [], coverage: {startSeason:String(meta.min),endSeason:String(meta.max),startYear:Number(meta.min),endYear:Number(meta.max),limitingStatistic:null,message:'NFL player coverage uses historical game-level data from 1920 onward. Historical field availability varies by statistic.'},
+      playerTotals: rows.rows.map(row => ({playerId:String(row.player_id),playerName:row.player_name,games:Number(row.games),totalGames:Number(row.total_games),seasons:Number(row.seasons),totalSeasons:Number(row.total_seasons),stats:row.stats as Record<string,number>})),
+      matchingPerformances: Number(performanceResult.rows[0]?.total ?? 0),
+    }
+  }
 
   const total =
     Number(

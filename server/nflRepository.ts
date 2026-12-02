@@ -839,24 +839,32 @@ export async function searchNfl(body: Body) {
       `${queryPrefix}SELECT count(*)::int AS count FROM ${table} ${w.sql}`,
       w.values,
     )
+    const base = where({ ...body, conditions: [] }, 'p')
     const rates = ['completionPercentage','passerRating','yardsPerCarry','yardsPerReception','fieldGoalPct','extraPointPct']
     const totalsJson = groupedStats.map(key => {
       const literal = `'${key.replaceAll("'", "''")}'`
-      const aggregate = rates.includes(key) ? `COALESCE(AVG(${playerCols[key]}),0)` : `SUM(COALESCE(${playerCols[key]},0))`
+      const aggregate = rates.includes(key) || key.endsWith('PerGame') ? `COALESCE(AVG(${playerCols[key]}),0)` : `SUM(COALESCE(${playerCols[key]},0))`
       return `${literal}, ROUND((${aggregate})::numeric, 2)`
     }).join(',')
-    const requestedSort = body.sortBy && groupedStats.includes(body.sortBy) ? body.sortBy : groupedStats[0]
-    const sortExpression = rates.includes(requestedSort)
-      ? `COALESCE(AVG(${playerCols[requestedSort]}),0)`
-      : `SUM(COALESCE(${playerCols[requestedSort]},0))`
+    const requestedSort = body.sortBy ?? groupedStats[0]
+    const sortExpression = requestedSort === 'entity' ? 'p.player_name'
+      : requestedSort === 'totalGames' ? 'max(eligible.total_games)'
+      : requestedSort === 'percentGames' ? 'count(*)::numeric/NULLIF(max(eligible.total_games),0)'
+      : requestedSort === 'matchingGames' ? 'count(*)'
+      : groupedStats.includes(requestedSort)
+        ? (rates.includes(requestedSort) || requestedSort.endsWith('PerGame') ? `COALESCE(AVG(${playerCols[requestedSort]}),0)` : `SUM(COALESCE(${playerCols[requestedSort]},0))`)
+        : `SUM(COALESCE(${playerCols[groupedStats[0]]},0))`
     const sortDirection = body.sortDirection === 'asc' ? 'ASC' : 'DESC'
     const limit = Math.min(body.limit ?? 50, 200)
     const offset = Math.max(body.offset ?? 0, 0)
+    const groupQueryPrefix = queryPrefix
+      ? `${queryPrefix}, eligible AS (SELECT p.player_id,count(*)::int AS total_games FROM ${table} ${base.sql} GROUP BY p.player_id) `
+      : `WITH eligible AS (SELECT p.player_id,count(*)::int AS total_games FROM ${table} ${base.sql} GROUP BY p.player_id) `
     const rows = await pool.query(
-      `${queryPrefix}SELECT p.player_id::text AS player_id, p.player_name AS player_name, count(*)::int AS games, jsonb_build_object(${totalsJson}) AS stats FROM ${table} ${w.sql} GROUP BY p.player_id,p.player_name ORDER BY ${sortExpression} ${sortDirection} NULLS LAST,p.player_name ASC LIMIT $${w.values.length + 1} OFFSET $${w.values.length + 2}`,
+      `${groupQueryPrefix}SELECT p.player_id::text AS player_id, p.player_name AS player_name, count(*)::int AS games, max(eligible.total_games)::int AS total_games, jsonb_build_object(${totalsJson}) AS stats FROM ${table} JOIN eligible ON eligible.player_id=p.player_id ${w.sql} GROUP BY p.player_id,p.player_name ORDER BY ${sortExpression} ${sortDirection} NULLS LAST,p.player_name ASC LIMIT $${w.values.length + 1} OFFSET $${w.values.length + 2}`,
       [...w.values, limit, offset],
     )
-    const playerTotals = rows.rows.map(row => ({playerId:String(row.player_id),playerName:row.player_name,games:Number(row.games),stats:row.stats as Record<string,number>}))
+    const playerTotals = rows.rows.map(row => ({playerId:String(row.player_id),playerName:row.player_name,games:Number(row.games),totalGames:Number(row.total_games),stats:row.stats as Record<string,number>}))
     const meta = (await pool.query('SELECT min(season) min,max(season) max FROM nfl_games')).rows[0]
     return {
       total: Number(totalResult.rows[0]?.count ?? 0),
