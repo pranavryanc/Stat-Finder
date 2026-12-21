@@ -1,3 +1,4 @@
+import { searchPageLimit } from './graphLimits.js'
 import { advancedAliases, aggregateAdvancedColumns, groupedSeasonRate, advancedDefinition } from './advancedStats.js'
 import { pool } from './db.js'
 import { NFL_TEAM_COVERAGE } from './nflCoverage.js'
@@ -28,6 +29,7 @@ type Body = {
   specificDate?: string
   periodFilter?: string
   conditions?: Condition[]
+  graphPage?: boolean
   limit?: number
   offset?: number
   sortBy?: string
@@ -1235,7 +1237,7 @@ export async function searchNflAggregate(
     const groupedRate=(key:string)=>groupedSeasonRate(key,'p','NFL')??`COALESCE(${rateKeys.has(key)?`AVG(p.${alias[key]})`:`SUM(p.${alias[key]})`},0)`
     const totalsJson=groupedStats.map(key=>`'${key}',ROUND((${groupedRate(key)})::numeric,3)`).join(',')
     const direction = body.sortDirection === 'asc' ? 'ASC' : 'DESC'
-    const limit = Math.min(body.limit ?? 50, 200)
+    const limit = searchPageLimit(body.limit, 50, 200, body.graphPage)
     const offset = Math.max(body.offset ?? 0, 0)
     const eligiblePrefix = useCareerYear
       ? `WITH ${careerSeasonCte}, agg AS (${cte}), eligible AS (SELECT row_id,entity_name,count(*)::int total_seasons,COALESCE(sum(games_played),0)::int total_games FROM agg GROUP BY row_id,entity_name)`
@@ -1253,7 +1255,7 @@ export async function searchNflAggregate(
     const groupedValues = [...b.values, ...groupedCondition.values]
     const totalResult = await pool.query(`${eligiblePrefix} SELECT count(DISTINCT p.row_id)::int total FROM agg p ${groupedCondition.sql}`, groupedValues)
     const performanceResult = await pool.query(`${eligiblePrefix} SELECT count(*)::int total FROM agg p ${groupedCondition.sql}`, groupedValues)
-    const rows = await pool.query(`${eligiblePrefix} SELECT p.row_id::text player_id,p.entity_name player_name,count(*)::int seasons,COALESCE(sum(p.games_played),0)::int games,max(e.total_seasons)::int total_seasons,max(e.total_games)::int total_games,jsonb_strip_nulls(jsonb_build_object(${totalsJson})) stats FROM agg p JOIN eligible e ON e.row_id=p.row_id ${groupedCondition.sql} GROUP BY p.row_id,p.entity_name ORDER BY ${sortExpr} ${direction} NULLS LAST,p.entity_name ASC LIMIT $${groupedValues.length+1} OFFSET $${groupedValues.length+2}`, [...groupedValues,limit,offset])
+    const rows = await pool.query(`${eligiblePrefix} SELECT p.row_id::text player_id,p.entity_name player_name,count(*)::int seasons,COALESCE(sum(p.games_played),0)::int games,max(e.total_seasons)::int total_seasons,max(e.total_games)::int total_games,jsonb_strip_nulls(jsonb_build_object(${totalsJson})) stats FROM agg p JOIN eligible e ON e.row_id=p.row_id ${groupedCondition.sql} GROUP BY p.row_id,p.entity_name ORDER BY ${sortExpr} ${direction} NULLS LAST,p.entity_name ASC,p.row_id ASC LIMIT $${groupedValues.length+1} OFFSET $${groupedValues.length+2}`, [...groupedValues,limit,offset])
     const meta = (await pool.query('SELECT min(season) min,max(season) max FROM nfl_games')).rows[0]
     return {
       total: Number(totalResult.rows[0]?.total ?? 0), records: [], closest: [], coverage: {startSeason:String(meta.min),endSeason:String(meta.max),startYear:Number(meta.min),endYear:Number(meta.max),limitingStatistic:null,message:'NFL player coverage uses historical game-level data from 1920 onward. Historical field availability varies by statistic.'},
@@ -1307,10 +1309,7 @@ export async function searchNflAggregate(
       : 'DESC'
 
   const limit =
-    Math.min(
-      body.limit ?? 50,
-      200,
-    )
+    searchPageLimit(body.limit, 50, 200, body.graphPage)
 
   const offset =
     Math.max(
@@ -1327,7 +1326,7 @@ export async function searchNflAggregate(
        ORDER BY
          ${sort} ${dir}
          NULLS LAST,
-         entity_name ASC
+         entity_name ASC, row_id ASC, start_season ASC
        LIMIT $${b.values.length + cw.values.length + 1}
        OFFSET $${b.values.length + cw.values.length + 2}`,
       [
