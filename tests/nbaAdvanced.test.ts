@@ -42,9 +42,9 @@ after(async () => { await pool?.end(); await db.close() })
 const approx = (actual: number, expected: number, tolerance = 0.001) => assert.ok(Math.abs(actual-expected)<tolerance, `${actual} != ${expected}`)
 const ts = {statistic:'trueShootingPct',operator:'gte' as const,value:0.4}
 test('registry is distinct by league/entity and coverage uses required fields', () => {
-  assert.equal(new Set(advancedStats.map(s=>s.key)).size,8)
+  assert.equal(new Set(advancedStats.filter(s=>s.sport==='NBA').map(s=>s.key)).size,12)
   assert.equal(advancedDefinitions('NBA','Team').length,6)
-  assert.equal(advancedDefinitions('WNBA','Player').length,0)
+  assert.equal(advancedDefinitions('WNBA','Player').length,12)
   assert.equal(coverageFor('Player',['effectiveFieldGoalPct'],1946,2026).startYear,1979)
   assert.equal(coverageFor('Team',['turnoverPct'],1946,2026).startYear,1985)
 })
@@ -97,4 +97,77 @@ test('traditional searches, closest matches and participation filtering still wo
   const c=await aggregate({scope:'Season',searchType:'Player',conditions:[{...ts,value:5}]})
   assert.equal(c.total,0)
   assert.ok(c.closest.length>0)
+})
+
+test('WNBA game, season, career, team and grouped metrics', async()=>{
+  await db.exec((await readFile(new URL('../db/schema.sql',import.meta.url),'utf8')).replaceAll('nba_','wnba_'))
+  await db.exec(`
+    INSERT INTO wnba_games SELECT game_id,substring(season,1,4),game_date,season_type,home_team_id,home_team,away_team_id,away_team,home_score,away_score,source FROM nba_games WHERE game_id<>'old';
+    INSERT INTO wnba_player_games SELECT * FROM nba_player_games WHERE game_id<>'old';
+    INSERT INTO wnba_team_games SELECT * FROM nba_team_games WHERE game_id<>'old';
+  `)
+  const {searchWnba}=await import('../server/wnbaRepository')
+  const {searchWnbaAggregate}=await import('../server/wnbaAggregateRepository')
+  const g=await searchWnba({searchType:'Player',player:'A',conditions:[ts]})
+  assert.equal(g.total,3)
+  approx(g.records.find(x=>x.gameId==='g1')!.stats.pointsPer40,20)
+  const s=await searchWnbaAggregate({searchType:'Player',scope:'Season',player:'A',seasonOperator:'Exactly',seasonValue:'2023',conditions:[ts]})
+  approx(s.records[0].stats.trueShootingPct,.6)
+  const c=await searchWnbaAggregate({searchType:'Player',scope:'Career',player:'A',conditions:[ts]})
+  approx(c.records[0].stats.trueShootingPct,38/58)
+  const gg=await searchWnba({searchType:'Player',player:'A',conditions:[ts],groupByPlayer:true})
+  approx(gg.playerTotals![0].stats.trueShootingPct,38/58)
+  const gs=await searchWnbaAggregate({searchType:'Player',scope:'Season',player:'A',conditions:[ts],groupByPlayer:true})
+  approx(gs.playerTotals![0].stats.trueShootingPct,38/58)
+  const t=await searchWnbaAggregate({searchType:'Team',scope:'Career',team:'AAA',conditions:[ts]})
+  approx(t.records[0].stats.trueShootingPct,100/177.6)
+  const tg=await searchWnba({searchType:'Team',team:'AAA',conditions:[ts]})
+  assert.equal(tg.total,3)
+  assert.equal(t.records[0].stats.pointsPer40,undefined)
+})
+
+test('NFL player and team advanced metrics across scopes and grouped searches',async()=>{
+  await db.exec(await readFile(new URL('../db/003_nfl.sql',import.meta.url),'utf8'))
+  await db.exec(await readFile(new URL('../db/005_nfl_kicking_completeness.sql',import.meta.url),'utf8'))
+  await db.exec(`
+    INSERT INTO nfl_games(game_id,season,game_date,season_type,home_team,away_team,home_score,away_score)
+    VALUES ('n1',2023,'2023-09-01','Regular Season','KC','BUF',30,20),
+      ('n2',2024,'2024-09-01','Regular Season','KC','BUF',30,20),
+      ('old',1998,'1998-09-01','Regular Season','KC','BUF',30,20);
+    INSERT INTO nfl_player_games(game_id,player_id,player_name,team,opponent,passing_attempts,passing_yards,passing_touchdowns,passing_interceptions,targets,receptions,receiving_yards)
+    VALUES ('n1','q','QB','KC','BUF',10,100,2,0,0,0,0),
+      ('n2','q','QB','KC','BUF',30,180,1,2,0,0,0),
+      ('old','q','QB','KC','BUF',20,200,1,0,0,0,0),
+      ('n1','r','WR','KC','BUF',0,0,0,0,10,6,90),
+      ('n2','r','WR','KC','BUF',0,0,0,0,5,4,40),
+      ('n1','m','Missing','KC','BUF',10,100,1,NULL,NULL,NULL,NULL);
+    INSERT INTO nfl_team_games(game_id,team,opponent,points,points_allowed,passing_attempts,passing_yards,passing_touchdowns,interceptions_thrown,rushing_attempts,rushing_yards)
+    SELECT game_id,'KC','BUF',30,20,20,160,2,1,25,100 FROM nfl_games;
+  `)
+  const {searchNfl}=await import('../server/nflRepository')
+  const {searchNflAggregate}=await import('../server/nflAggregateRepository')
+  const ypa={statistic:'passingYardsPerAttempt',operator:'gte' as const,value:5}
+  const g=await searchNfl({searchType:'Player',player:'QB',conditions:[ypa],sortBy:ypa.statistic,sortDirection:'desc'})
+  assert.equal(g.total,2)
+  approx(g.records[0].stats.passingYardsPerAttempt,10)
+  approx(g.records[0].stats.adjustedPassingYardsPerAttempt,14)
+  const c=await searchNflAggregate({searchType:'Player',scope:'Career',player:'QB',conditions:[ypa]})
+  approx(c.records[0].stats.passingYardsPerAttempt,7)
+  approx(c.records[0].stats.adjustedPassingYardsPerAttempt,250/40)
+  const gg=await searchNfl({searchType:'Player',player:'QB',conditions:[ypa],groupByPlayer:true})
+  approx(gg.playerTotals![0].stats.passingYardsPerAttempt,7)
+  const gs=await searchNflAggregate({searchType:'Player',scope:'Season',player:'QB',conditions:[ypa],groupByPlayer:true})
+  approx(gs.playerTotals![0].stats.passingYardsPerAttempt,7)
+  const closest=await searchNfl({searchType:'Player',player:'QB',conditions:[{...ypa,value:99}]})
+  assert.ok(closest.closest.some(x=>x.record.stats.passingYardsPerAttempt===10))
+  const m=await searchNfl({searchType:'Player',player:'Missing'})
+  assert.equal(m.records[0].stats.passingInterceptionRate,undefined)
+  const t=await searchNfl({searchType:'Team',team:'KC',conditions:[ypa]})
+  assert.equal(t.total,2)
+  approx(t.records[0].stats.passingInterceptionRate,.05)
+  const tc=await searchNflAggregate({searchType:'Team',scope:'Career',team:'KC',conditions:[ypa]})
+  approx(tc.records[0].stats.teamRushingYardsPerAttempt,4)
+  const wr=await searchNflAggregate({searchType:'Player',scope:'Career',player:'WR',conditions:[{statistic:'catchRate',operator:'gte',value:.5}]})
+  approx(wr.records[0].stats.catchRate,10/15)
+  approx(wr.records[0].stats.receivingYardsPerTarget,130/15)
 })
