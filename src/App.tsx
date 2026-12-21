@@ -1,3 +1,4 @@
+import { GRAPH_LIMIT, toGraphRows, finiteStat, trendSeries, csvGraph, type GraphRow } from './lib/graphData'
 import { advancedDefinitions, advancedDefinition } from '../server/advancedStats'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { getNbaBoxScore, getNbaMeta, getNbaNearestCalendarDay, searchNba, searchNbaAggregate, type NbaCoverage } from './services/nbaApi'
@@ -133,6 +134,8 @@ export default function App() {
   const [matchingPerformances, setMatchingPerformances] = useState(0)
   const [conditions, setConditions] = useState<StatCondition[]>([])
   const [results, setResults] = useState<GameRecord[] | null>(null)
+  const [graphQuery,setGraphQuery]=useState<{version:number;load:()=>Promise<GraphRow[]>}|null>(null)
+  const graphVersion=useRef(0)
   const [selectedPerformance, setSelectedPerformance] = useState<GameRecord | null>(null)
   const [selectedBoxScore, setSelectedBoxScore] = useState<GameBoxScore | null>(null)
   const [shareOpen, setShareOpen] = useState(false)
@@ -408,11 +411,19 @@ export default function App() {
       setLoading(true)
       const commonGamePayload={ searchType, gameStage, seasonOperator, seasonValue, seasonSecondValue, careerYearOperator, careerYearValue, careerYearSecondValue, team: teamFilter, opponent: opponentFilter, player: searchType === 'Player' ? playerFilter : 'Any', position: searchType === 'Player' ? positionFilter : 'Any', resultFilter, dayOfWeek: dayOfWeekFilter, month: monthFilter, specificDate: specificDateFilter, playoffRound: playoffRoundFilter, periodFilter: nflPeriodFilter, conditions: currentConditions, limit:PAGE_SIZE, offset:nextPage*PAGE_SIZE, sortBy:nextSortBy, sortDirection:nextSortDirection, groupByPlayer:groupPlayers && searchType === 'Player' && searchScope === 'Game' }
       const commonAggregatePayload={ scope:searchScope as Exclude<SearchScope,'Game'>, searchType, gameStage, seasonOperator, seasonValue, seasonSecondValue, careerYearOperator, careerYearValue, careerYearSecondValue, team:teamFilter, player:searchType==='Player'?playerFilter:'Any', position:searchType==='Player'?positionFilter:'Any', dayOfWeek:dayOfWeekFilter, month:monthFilter, specificDate:specificDateFilter, playoffRound:playoffRoundFilter, periodFilter:nflPeriodFilter, conditions:currentConditions, limit:PAGE_SIZE, offset:nextPage*PAGE_SIZE, sortBy:nextSortBy, sortDirection:nextSortDirection, groupByPlayer:groupPlayers && searchType==='Player' && searchScope==='Season' }
-      const response = sport === 'NBA'
-        ? (searchScope === 'Game' ? await searchNba(commonGamePayload) : await searchNbaAggregate(commonAggregatePayload))
+      const request=(limit:number,offset:number)=>sport === 'NBA'
+        ? (searchScope === 'Game' ? searchNba({...commonGamePayload,limit,offset}) : searchNbaAggregate({...commonAggregatePayload,limit,offset}))
         : sport === 'WNBA'
-          ? (searchScope === 'Game' ? await searchWnba(commonGamePayload) : await searchWnbaAggregate(commonAggregatePayload))
-          : (searchScope === 'Game' ? await searchNfl(commonGamePayload) : await searchNflAggregate(commonAggregatePayload))
+          ? (searchScope === 'Game' ? searchWnba({...commonGamePayload,limit,offset}) : searchWnbaAggregate({...commonAggregatePayload,limit,offset}))
+          : (searchScope === 'Game' ? searchNfl({...commonGamePayload,limit,offset}) : searchNflAggregate({...commonAggregatePayload,limit,offset}))
+      const response=await request(PAGE_SIZE,nextPage*PAGE_SIZE)
+      const grouped=groupPlayers && searchType==='Player' && (searchScope==='Game'||searchScope==='Season')
+      setGraphQuery({version:++graphVersion.current,load:async()=>{
+        const full=await request(GRAPH_LIMIT,0)
+        const rows=toGraphRows(full.records,grouped?full.playerTotals??[]:undefined)
+        if(full.total!==response.total || full.total>GRAPH_LIMIT || rows.length!==full.total)throw new Error('Search results changed or exceed the graph limit. Run the search again or narrow the filters.')
+        return rows
+      }})
       setResults(response.records)
       setPlayerTotals(groupPlayers && searchType === 'Player' && (searchScope === 'Game' || searchScope === 'Season') ? response.playerTotals ?? [] : null)
       setMatchingPerformances(response.matchingPerformances ?? 0)
@@ -808,7 +819,7 @@ export default function App() {
               </div>
             </div>
             <ActiveFilters conditions={activeConditions} defs={defs} gameStage={gameStage} seasonOperator={seasonOperator} seasonValue={seasonValue} seasonSecondValue={seasonSecondValue} careerYearOperator={searchType==='Player'?careerYearOperator:'Any'} careerYearValue={careerYearValue} careerYearSecondValue={careerYearSecondValue} dayOfWeek={dayOfWeekFilter} month={monthFilter} specificDate={specificDateFilter} playoffRound={(sport==='NBA'||sport==='WNBA')?playoffRoundFilter:'Any'} periodFilter={sport==='NFL'?nflPeriodFilter:'Any'} team={teamFilter} opponent={opponentFilter} player={searchType==='Player'?playerFilter:'Any'} position={searchType==='Player'?positionFilter:'Any'} result={resultFilter} onClearStat={stat=>setConditions(prev=>prev.filter(c=>c.statistic!==stat))} onClearGameStage={()=>setGameStage('Any')} onClearSeason={()=>{setSeasonOperator('Any');setSeasonValue('');setSeasonSecondValue('')}} onClearCareerYear={()=>{setCareerYearOperator('Any');setCareerYearValue('');setCareerYearSecondValue('')}} onClearDayOfWeek={()=>setDayOfWeekFilter('Any')} onClearMonth={()=>setMonthFilter('Any')} onClearSpecificDate={()=>setSpecificDateFilter('')} onClearPlayoffRound={()=>setPlayoffRoundFilter('Any')} onClearPeriodFilter={()=>setNflPeriodFilter('Any')} onClearTeam={()=>setTeamFilter('Any')} onClearOpponent={()=>setOpponentFilter('Any')} onClearPlayer={()=>setPlayerFilter('Any')} onClearPosition={()=>setPositionFilter('Any')} onClearResult={()=>setResultFilter('Any')} />
-            <ResultGraph rows={showPlayerTotals ? (playerTotals ?? []).map(r=>({label:r.playerName,stats:r.stats})) : results.map(r=>({label:r.entityName+' · '+(r.date||r.season),stats:r.stats}))} defs={defs} total={totalResults} />
+            <ResultGraph key={graphQuery?.version??0} rows={toGraphRows(results,showPlayerTotals?playerTotals??[]:undefined)} defs={defs} total={totalResults} load={graphQuery?.load} />
             {showPlayerTotals ? <PlayerTotalsTable rows={playerTotals ?? []} conditions={activeConditions} defs={defs} rateStatistics={rateStatistics} scope={searchScope} sortBy={sortBy} sortDirection={sortDirection} onSort={changeGroupedSort} /> : <><p className="mt-3 text-sm text-slate-500">Select any performance to view details, then open the full game box score.</p><div className="mt-5 grid gap-3">{results.map(record => <ResultCard key={record.id} record={record} conditions={activeConditions} defs={defs} sortBy={sortBy} sortLabel={sortOptions.find(option => option.value === sortBy)?.label ?? 'Date'} onOpen={setSelectedPerformance} />)}</div></>}
             {totalResults > PAGE_SIZE && <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/8 pt-5"><button disabled={page===0||loading} onClick={()=>changePage(page-1)} className="flex-1 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-bold text-slate-300 disabled:cursor-not-allowed disabled:opacity-35 sm:flex-none">← Previous</button><div className="text-sm font-semibold text-slate-400">Page {page+1} of {Math.ceil(totalResults/PAGE_SIZE).toLocaleString()}</div><button disabled={(page+1)*PAGE_SIZE>=totalResults||loading} onClick={()=>changePage(page+1)} className="flex-1 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-bold text-slate-300 disabled:cursor-not-allowed disabled:opacity-35 sm:flex-none">Next →</button></div>}
           </> : <>
@@ -1037,41 +1048,76 @@ function DetailTile({ label, value }: { label:string; value:string }) { return <
 function formatStatKey(key:string){return key.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase())}
 function shortStat(key:string){const labels:Record<string,string>={minutes:'MIN',points:'PTS',rebounds:'REB',assists:'AST',steals:'STL',blocks:'BLK',fieldGoalsMade:'FGM',fieldGoalsAttempted:'FGA',threePointersMade:'3PM',turnovers:'TOV',passingYards:'PASS YDS',passingTouchdowns:'PASS TD',interceptions:'INT',rushingYards:'RUSH YDS',rushingTouchdowns:'RUSH TD',receptions:'REC',receivingYards:'REC YDS',receivingTouchdowns:'REC TD',sacks:'SACK'};return labels[key]??formatStatKey(key)}
 
-// Deliberately page-scoped: never imply a paginated result is a complete league dataset.
-function ResultGraph({rows,defs,total}:{rows:{label:string;stats:Record<string,number>}[];defs:{key:string;label:string}[];total:number}){
+// All-results mode is bounded and reuses the exact successful search request.
+function ResultGraph({rows,defs,total,load}:{rows:GraphRow[];defs:{key:string;label:string}[];total:number;load?:()=>Promise<GraphRow[]>}){
   const [xChoice,setXChoice]=useState('')
   const [yChoice,setYChoice]=useState('')
-  const available=defs.filter(d=>rows.some(r=>typeof r.stats[d.key]==='number'&&Number.isFinite(r.stats[d.key])))
+  const [mode,setMode]=useState<'scatter'|'trend'>('scatter')
+  const [entityChoice,setEntityChoice]=useState('')
+  const [allRows,setAllRows]=useState<GraphRow[]|null>(null)
+  const [loading,setLoading]=useState(false)
+  const [error,setError]=useState('')
+  const data=allRows??rows
+  const complete=data.length===total
+  const available=defs.filter(d=>data.some(r=>finiteStat(r.stats[d.key])))
+  const entities=Array.from(new Map(data.filter(r=>r.entityId&&finiteStat(r.time)).map(r=>[r.entityId!,r.entityName])))
+  const canTrend=entities.length>0
+  const trend=mode==='trend'&&canTrend
+  const entity=entities.find(([id])=>id===entityChoice)??entities[0]
   const x=available.find(d=>d.key===xChoice)??available[0]
   const y=available.find(d=>d.key===yChoice)??available[1]??available[0]
   if(!x||!y)return null
-  const points=rows.flatMap(r=>{
+  const series=trend?trendSeries(data,entity[0],y.key):[]
+  const points=trend?series.flatMap(p=>p.value===null?[]:[{x:p.time,y:p.value,label:p.label}]):data.flatMap(r=>{
     const a=r.stats[x.key],b=r.stats[y.key]
-    return typeof a==='number'&&Number.isFinite(a)&&typeof b==='number'&&Number.isFinite(b)?[{x:a,y:b,label:r.label}]:[]
+    return finiteStat(a)&&finiteStat(b)?[{x:a,y:b,label:r.label}]:[]
   })
   const domain=(values:number[])=>{
     if(!values.length)return [0,1]
     const lo=Math.min(...values),hi=Math.max(...values)
-    const pad=lo===hi?Math.max(Math.abs(lo)*.05,0.01):(hi-lo)*.06
+    const pad=lo===hi?Math.max(trend&&series.some(p=>/^\d{4}-\d{2}-\d{2}$/.test(p.label))?86400000:Math.abs(lo)*.002,0.01):(hi-lo)*.06
     return [lo-pad,hi+pad]
   }
-  const [xmin,xmax]=domain(points.map(p=>p.x)),[ymin,ymax]=domain(points.map(p=>p.y))
+  const [xmin,xmax]=domain(trend?series.map(p=>p.time):points.map(p=>p.x)),[ymin,ymax]=domain(points.map(p=>p.y))
   const sx=(v:number)=>64+(v-xmin)/(xmax-xmin)*456
   const sy=(v:number)=>232-(v-ymin)/(ymax-ymin)*192
   const tick=(v:number)=>Number(v.toPrecision(4)).toLocaleString()
+  const dateAxis=trend&&series.some(p=>/^\d{4}-\d{2}-\d{2}$/.test(p.label))
+  const timeTick=(v:number)=>dateAxis?new Date(v).toISOString().slice(0,10):String(Math.round(v))
   const selectClass='mt-1 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-slate-100'
+  // Break each line at missing observations; never join across missing values.
+  const path=series.map((p,i)=>p.value===null?'':((i===0||series[i-1].value===null)?'M':'L')+sx(p.time)+','+sy(p.value)).filter(Boolean).join(' ')
+  async function loadAll(){
+    if(!load||loading)return
+    setLoading(true);setError('')
+    try{setAllRows(await load())}catch(e){setError(e instanceof Error?e.message:'Graph data could not be loaded.')}finally{setLoading(false)}
+  }
+  function download(){
+    const blob=new Blob([csvGraph(trend?data.filter(r=>r.entityId===entity[0]):data,trend?[y.key]:Array.from(new Set([x.key,y.key])))],{type:'text/csv;charset=utf-8'})
+    const url=URL.createObjectURL(blob)
+    const a=document.createElement('a');a.href=url;a.download='stat-finder-graph.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
+  }
   return <details className="mt-4 rounded-xl border border-white/10 bg-black/15 p-4">
-    <summary className="cursor-pointer font-semibold text-cyan-300">Graph current result page</summary>
-    <p className="mt-2 text-sm text-slate-400">Scatter plot of matching rows on this page only ({rows.length.toLocaleString()} of {total.toLocaleString()}). Missing values are omitted.</p>
+    <summary className="cursor-pointer font-semibold text-cyan-300">Graph results</summary>
+    <p className="mt-2 text-sm text-slate-400">{complete?'All matching rows loaded.':'Current result page only.'} {data.length.toLocaleString()} of {total.toLocaleString()} matching rows. Missing values are omitted; filters can exclude other dates or seasons.</p>
+    <div className="mt-3 flex flex-wrap gap-2">
+      {!complete&&total<=GRAPH_LIMIT&&load&&<button className={pill(false)} onClick={loadAll} disabled={loading}>{loading?'Loading…':'Load all matching results'}</button>}
+      {!complete&&total>GRAPH_LIMIT&&<span className="text-xs text-slate-400">Narrow to {GRAPH_LIMIT} results or fewer to load every match.</span>}
+      <button className={pill(!trend)} onClick={()=>setMode('scatter')}>Scatter</button>
+      {canTrend&&<button className={pill(trend)} onClick={()=>setMode('trend')}>Trend</button>}
+      <button className={pill(false)} onClick={download}>Export CSV</button>
+    </div>
+    {error&&<p role="alert" className="mt-2 text-sm text-rose-300">{error}</p>}
     <div className="mt-3 grid gap-3 sm:grid-cols-2">
-      <label className="text-xs font-medium text-slate-400">X axis<select className={selectClass} value={x.key} onChange={e=>setXChoice(e.target.value)}>{available.map(d=><option key={d.key} value={d.key}>{d.label}</option>)}</select></label>
+      {trend?<label className="text-xs font-medium text-slate-400">Entity<select className={selectClass} value={entity[0]} onChange={e=>setEntityChoice(e.target.value)}>{entities.map(([id,name])=><option key={id} value={id}>{name} ({id})</option>)}</select></label>:<label className="text-xs font-medium text-slate-400">X axis<select className={selectClass} value={x.key} onChange={e=>setXChoice(e.target.value)}>{available.map(d=><option key={d.key} value={d.key}>{d.label}</option>)}</select></label>}
       <label className="text-xs font-medium text-slate-400">Y axis<select className={selectClass} value={y.key} onChange={e=>setYChoice(e.target.value)}>{available.map(d=><option key={d.key} value={d.key}>{d.label}</option>)}</select></label>
     </div>
-    {points.length?<><svg viewBox="0 0 550 280" className="mt-3 w-full max-w-3xl" role="img" aria-label={y.label+' versus '+x.label+' for '+points.length+' current page results'}>
-      {[0,.25,.5,.75,1].map(f=><g key={f}><line x1={64} x2={520} y1={232-f*192} y2={232-f*192} stroke="#334155" strokeDasharray="3 4"/><text x={58} y={236-f*192} textAnchor="end" fontSize="10" fill="#94a3b8">{tick(ymin+f*(ymax-ymin))}</text><text x={64+f*456} y={253} textAnchor="middle" fontSize="10" fill="#94a3b8">{tick(xmin+f*(xmax-xmin))}</text></g>)}
+    {points.length?<><svg viewBox="0 0 550 280" className="mt-3 w-full max-w-3xl" role="img" aria-label={y.label+' versus '+(trend?'time':x.label)+' for '+points.length+' matching results'}>
+      {[0,.25,.5,.75,1].map(f=><g key={f}><line x1={64} x2={520} y1={232-f*192} y2={232-f*192} stroke="#334155" strokeDasharray="3 4"/><text x={58} y={236-f*192} textAnchor="end" fontSize="10" fill="#94a3b8">{tick(ymin+f*(ymax-ymin))}</text><text x={64+f*456} y={253} textAnchor="middle" fontSize="10" fill="#94a3b8">{trend?timeTick(xmin+f*(xmax-xmin)):tick(xmin+f*(xmax-xmin))}</text></g>)}
       <line x1="64" x2="520" y1="232" y2="232" stroke="#64748b"/><line x1="64" x2="64" y1="40" y2="232" stroke="#64748b"/>
-      {points.map((p,i)=><circle key={i} cx={sx(p.x)} cy={sy(p.y)} r="4.5" fill="#22d3ee" fillOpacity=".75" stroke="#0e7490"><title>{p.label}: {x.label} {p.x}, {y.label} {p.y}</title></circle>)}
-      <text x="292" y="273" textAnchor="middle" fontSize="10" fill="#cbd5e1">{x.label}</text><text x="64" y="20" fontSize="10" fill="#cbd5e1">{y.label}</text>
-    </svg><p className="text-xs text-slate-500">{points.length} plotted · {rows.length-points.length} omitted</p></>:<p className="mt-4 text-sm text-slate-400">No rows have both selected values.</p>}
+      {trend&&<path d={path} fill="none" stroke="#22d3ee" strokeWidth="1.5"/>}
+      {points.map((p,i)=><circle key={i} cx={sx(p.x)} cy={sy(p.y)} r="4.5" fill="#22d3ee" fillOpacity=".75" stroke="#0e7490"><title>{p.label}: {trend?'':x.label+' '+p.x+', '}{y.label} {p.y}</title></circle>)}
+      <text x="292" y="273" textAnchor="middle" fontSize="10" fill="#cbd5e1">{trend?'Date / season':x.label}</text><text x="64" y="20" fontSize="10" fill="#cbd5e1">{y.label}</text>
+    </svg><p className="text-xs text-slate-500">{points.length} plotted · {(trend?series.length:data.length)-points.length} missing</p></>:<p className="mt-4 text-sm text-slate-400">No matching rows have the selected values.</p>}
   </details>
 }
