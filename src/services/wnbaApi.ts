@@ -52,6 +52,7 @@ export type SearchPayload = {
   specificDate: string
   playoffRound: string
   conditions: StatCondition[]
+  graphPage?: boolean
   limit: number
   offset: number
   sortBy: string
@@ -75,7 +76,7 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
 export const getWnbaMeta = () =>
   json<WnbaMeta>(`${API_BASE}/api/wnba/meta`)
 
-export const searchWnba = (payload: SearchPayload) =>
+export const searchWnba = (payload: SearchPayload, signal?: AbortSignal) =>
   json<{
     total: number
     records: GameRecord[]
@@ -85,6 +86,7 @@ export const searchWnba = (payload: SearchPayload) =>
     matchingPerformances?: number
   }>(`${API_BASE}/api/wnba/search`, {
     method: 'POST',
+    signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   })
@@ -152,7 +154,7 @@ export type AggregateSearchPayload = Omit<
   groupByPlayer?: boolean
 }
 
-export const searchWnbaAggregate = (payload: AggregateSearchPayload) =>
+export const searchWnbaAggregate = (payload: AggregateSearchPayload, signal?: AbortSignal) =>
   json<{
     total: number
     records: GameRecord[]
@@ -162,6 +164,7 @@ export const searchWnbaAggregate = (payload: AggregateSearchPayload) =>
     matchingPerformances?: number
   }>(`${API_BASE}/api/wnba/aggregate-search`, {
     method: 'POST',
+    signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   })

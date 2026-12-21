@@ -49,6 +49,7 @@ export type NflSearchPayload = {
   specificDate: string
   periodFilter: string
   conditions: StatCondition[]
+  graphPage?: boolean
   limit: number
   offset: number
   sortBy: string
@@ -99,6 +100,7 @@ export const getNflNearestCalendarDay = (
 
 export const searchNfl = (
   payload: NflSearchPayload,
+  signal?: AbortSignal,
 ) =>
   json<{
     total: number
@@ -111,6 +113,7 @@ export const searchNfl = (
     `${API_BASE}/api/nfl/search`,
     {
       method: 'POST',
+      signal,
       headers: {
         'Content-Type': 'application/json',
       },
@@ -136,6 +139,7 @@ export type NflAggregatePayload =
 
 export const searchNflAggregate = (
   payload: NflAggregatePayload,
+  signal?: AbortSignal,
 ) =>
   json<{
     total: number
@@ -148,6 +152,7 @@ export const searchNflAggregate = (
     `${API_BASE}/api/nfl/aggregate-search`,
     {
       method: 'POST',
+      signal,
       headers: {
         'Content-Type': 'application/json',
       },
