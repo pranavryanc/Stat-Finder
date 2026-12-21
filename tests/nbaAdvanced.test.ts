@@ -171,3 +171,26 @@ test('NFL player and team advanced metrics across scopes and grouped searches',a
   approx(wr.records[0].stats.catchRate,10/15)
   approx(wr.records[0].stats.receivingYardsPerTarget,130/15)
 })
+
+test('graph rows use stable identities, preserve missing values, chronology, and safe CSV',async()=>{
+  const {toGraphRows,trendSeries,csvGraph}=await import('../src/lib/graphData')
+  const r=await search({searchType:'Player',player:'A',conditions:[ts]})
+  const rows=toGraphRows(r.records)
+  assert.equal(rows[0].entityId,'1')
+  assert.ok(rows.every(x=>Number.isFinite(x.time)))
+  const series=trendSeries(rows,'1','trueShootingPct')
+  assert.equal(series.length,3)
+  assert.ok(series.every((x,i)=>i===0||x.time>=series[i-1].time))
+  const missing=trendSeries([...rows,{label:'missing',entityName:'A',entityId:'1',time:0,stats:{}}],'1','trueShootingPct')
+  assert.equal(missing[0].value,null)
+  const csv=csvGraph([{label:'=FORMULA',entityName:'=FORMULA',stats:{trueShootingPct:.6}}],['trueShootingPct'])
+  assert.ok(csv.includes("'=FORMULA"))
+  assert.ok(csv.includes('0.6'))
+})
+
+test('all-league read-only coverage audit executes against isolated schema fixtures',async()=>{
+  const sql=await readFile(new URL('../docs/advanced-coverage-audit.sql',import.meta.url),'utf8')
+  await db.exec(sql)
+  const check=await db.query('SELECT count(*)::int AS count FROM nba_games')
+  assert.equal(check.rows[0].count,4)
+})
