@@ -24,6 +24,7 @@ export type GameRecord = {
   sport: Sport
   searchType: SearchType
   entityName: string
+  entityId?: string // stable ID for graph grouping (older API responses may omit it)
   team: string
   opponent: string
   date: string

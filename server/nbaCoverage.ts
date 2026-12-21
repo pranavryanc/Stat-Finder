@@ -1,3 +1,4 @@
+import { advancedFor } from './advancedStats.js'
 export type NbaSearchType = 'Player' | 'Team'
 
 export type CoverageRule = { start: number; label: string }
@@ -43,6 +44,12 @@ export const NBA_TEAM_COVERAGE: Record<string, CoverageRule> = {
 
   pointDifferential:{start:1946,label:'Point Differential'},
   opponentPoints:{start:1946,label:'Opponent Points'},
+}
+
+// Register derived metrics once so search coverage and Data QA are consistent.
+for (const entity of ['Player','Team'] as const) {
+  const registry = entity==='Player' ? NBA_PLAYER_COVERAGE : NBA_TEAM_COVERAGE
+  for (const stat of advancedFor('NBA',entity)) registry[stat.key]={start:stat.coverage[entity]!,label:stat.label}
 }
 
 export function seasonLabel(start:number){ return `${start}-${String((start+1)%100).padStart(2,'0')}` }

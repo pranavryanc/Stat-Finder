@@ -1,3 +1,4 @@
+import { gameAdvancedSql, groupedGameRate, advancedDefinition } from './advancedStats.js'
 import { pool } from './db.js'
 import { coverageFor, WNBA_PLAYER_COVERAGE, WNBA_TEAM_COVERAGE, seasonLabel } from './wnbaCoverage.js'
 
@@ -29,6 +30,7 @@ type SearchBody = {
 }
 
 const playerStats: Record<string,string> = {
+  ...gameAdvancedSql('Player','p','WNBA'),
   fantasyPoints:'(coalesce(p.points,0) + 1.2*coalesce(p.rebounds,0) + 1.5*coalesce(p.assists,0) + 3*coalesce(p.steals,0) + 3*coalesce(p.blocks,0) - coalesce(p.turnovers,0))',
   points:'p.points', rebounds:'p.rebounds', assists:'p.assists', steals:'p.steals', blocks:'p.blocks',
   threePointersMade:'p.three_made', fieldGoalsMade:'p.fg_made', fieldGoalsAttempted:'p.fg_attempted',
@@ -37,6 +39,7 @@ const playerStats: Record<string,string> = {
   fieldGoalPct:'p.fg_pct', threePointPct:'p.three_pct', freeThrowPct:'p.ft_pct', plusMinus:'p.plus_minus'
 }
 const teamStats: Record<string,string> = {
+  ...gameAdvancedSql('Team','t','WNBA'),
   points:'t.points', rebounds:'t.rebounds', assists:'t.assists', steals:'t.steals', blocks:'t.blocks',
   threePointersMade:'t.three_made', threePointersAttempted:'t.three_attempted', fieldGoalsMade:'t.fg_made', fieldGoalsAttempted:'t.fg_attempted',
   freeThrowsMade:'t.ft_made', freeThrowsAttempted:'t.ft_attempted', fieldGoalPct:'t.fg_pct', threePointPct:'t.three_pct', freeThrowPct:'t.ft_pct', offensiveRebounds:'t.offensive_rebounds', defensiveRebounds:'t.defensive_rebounds',
@@ -185,8 +188,8 @@ function buildWhere(body: SearchBody, alias: 'p'|'t', stats: Record<string,strin
   return {sql: clauses.length?`WHERE ${clauses.join(' AND ')}`:'', values}
 }
 
-const playerJson = `jsonb_build_object('fantasyPoints',(coalesce(p.points,0) + 1.2*coalesce(p.rebounds,0) + 1.5*coalesce(p.assists,0) + 3*coalesce(p.steals,0) + 3*coalesce(p.blocks,0) - coalesce(p.turnovers,0)),'points',p.points,'rebounds',p.rebounds,'assists',p.assists,'steals',p.steals,'blocks',p.blocks,'threePointersMade',p.three_made,'fieldGoalsMade',p.fg_made,'fieldGoalsAttempted',p.fg_attempted,'freeThrowsMade',p.ft_made,'freeThrowsAttempted',p.ft_attempted,'offensiveRebounds',p.offensive_rebounds,'defensiveRebounds',p.defensive_rebounds,'turnovers',p.turnovers,'personalFouls',p.personal_fouls,'minutes',p.minutes,'fieldGoalPct',p.fg_pct,'threePointPct',p.three_pct,'freeThrowPct',p.ft_pct,'plusMinus',p.plus_minus)`
-const teamJson = `jsonb_build_object('points',t.points,'rebounds',t.rebounds,'assists',t.assists,'steals',t.steals,'blocks',t.blocks,'threePointersMade',t.three_made,'threePointersAttempted',t.three_attempted,'fieldGoalsMade',t.fg_made,'fieldGoalsAttempted',t.fg_attempted,'freeThrowsMade',t.ft_made,'freeThrowsAttempted',t.ft_attempted,'fieldGoalPct',t.fg_pct,'threePointPct',t.three_pct,'freeThrowPct',t.ft_pct,'offensiveRebounds',t.offensive_rebounds,'defensiveRebounds',t.defensive_rebounds,'turnovers',t.turnovers,'personalFouls',t.personal_fouls,'pointDifferential',t.plus_minus,'opponentPoints',opp.points)`
+const playerJson = `jsonb_build_object('fantasyPoints',(coalesce(p.points,0) + 1.2*coalesce(p.rebounds,0) + 1.5*coalesce(p.assists,0) + 3*coalesce(p.steals,0) + 3*coalesce(p.blocks,0) - coalesce(p.turnovers,0)),'points',p.points,'rebounds',p.rebounds,'assists',p.assists,'steals',p.steals,'blocks',p.blocks,'threePointersMade',p.three_made,'fieldGoalsMade',p.fg_made,'fieldGoalsAttempted',p.fg_attempted,'freeThrowsMade',p.ft_made,'freeThrowsAttempted',p.ft_attempted,'offensiveRebounds',p.offensive_rebounds,'defensiveRebounds',p.defensive_rebounds,'turnovers',p.turnovers,'personalFouls',p.personal_fouls,'minutes',p.minutes,'fieldGoalPct',p.fg_pct,'threePointPct',p.three_pct,'freeThrowPct',p.ft_pct,'plusMinus',p.plus_minus) || jsonb_strip_nulls(jsonb_build_object(${Object.entries(gameAdvancedSql('Player','p','WNBA')).map(([key,sql])=>`'${key}',${sql}`).join(',')}))`
+const teamJson = `jsonb_build_object('points',t.points,'rebounds',t.rebounds,'assists',t.assists,'steals',t.steals,'blocks',t.blocks,'threePointersMade',t.three_made,'threePointersAttempted',t.three_attempted,'fieldGoalsMade',t.fg_made,'fieldGoalsAttempted',t.fg_attempted,'freeThrowsMade',t.ft_made,'freeThrowsAttempted',t.ft_attempted,'fieldGoalPct',t.fg_pct,'threePointPct',t.three_pct,'freeThrowPct',t.ft_pct,'offensiveRebounds',t.offensive_rebounds,'defensiveRebounds',t.defensive_rebounds,'turnovers',t.turnovers,'personalFouls',t.personal_fouls,'pointDifferential',t.plus_minus,'opponentPoints',opp.points) || jsonb_strip_nulls(jsonb_build_object(${Object.entries(gameAdvancedSql('Team','t','WNBA')).map(([key,sql])=>`'${key}',${sql}`).join(',')}))`
 
 export async function searchWnba(body: SearchBody){
   const isPlayer=body.searchType==='Player'; const alias=isPlayer?'p':'t'; const statMap=isPlayer?playerStats:teamStats
@@ -208,26 +211,25 @@ export async function searchWnba(body: SearchBody){
     const performanceResult = await pool.query(`${queryPrefix}SELECT count(*)::int AS count FROM ${from} ${sql}`, values)
     const base = buildWhere(body, alias, statMap, false, coverage.startYear)
     const rates = ['fieldGoalPct','threePointPct','freeThrowPct']
+    const groupedRate = (key:string) => groupedGameRate(key,'Player','p','WNBA') ?? (rates.includes(key) || key.endsWith('PerGame') ? `COALESCE(AVG(${statMap[key]}),0)` : `SUM(COALESCE(${statMap[key]},0))`)
     const totalsJson = groupedStats.map(key => {
       const literal = `'${key.replaceAll("'", "''")}'`
-      const aggregate = rates.includes(key) || key.endsWith('PerGame') ? `COALESCE(AVG(${statMap[key]}),0)` : `SUM(COALESCE(${statMap[key]},0))`
-      return `${literal}, ROUND((${aggregate})::numeric, 2)`
+      const aggregate = groupedRate(key)
+      return `${literal}, ROUND((${aggregate})::numeric, 3)`
     }).join(',')
     const requestedSort = body.sortBy ?? groupedStats[0]
     const sortExpression = requestedSort === 'entity' ? 'p.player_name'
       : requestedSort === 'totalGames' ? 'max(eligible.total_games)'
       : requestedSort === 'percentGames' ? 'count(*)::numeric/NULLIF(max(eligible.total_games),0)'
       : requestedSort === 'matchingGames' ? 'count(*)'
-      : groupedStats.includes(requestedSort)
-        ? (rates.includes(requestedSort) || requestedSort.endsWith('PerGame') ? `COALESCE(AVG(${statMap[requestedSort]}),0)` : `SUM(COALESCE(${statMap[requestedSort]},0))`)
-        : `SUM(COALESCE(${statMap[groupedStats[0]]},0))`
+      : groupedRate(groupedStats.includes(requestedSort)?requestedSort:groupedStats[0])
     const sortDirection = body.sortDirection === 'asc' ? 'ASC' : 'DESC'
     const limit = Math.min(body.limit ?? 100, 500)
     const offset = Math.max(body.offset ?? 0, 0)
     const groupQueryPrefix = queryPrefix
       ? `${queryPrefix}, eligible AS (SELECT p.player_id,count(*)::int AS total_games FROM ${from} ${base.sql} GROUP BY p.player_id) `
       : `WITH eligible AS (SELECT p.player_id,count(*)::int AS total_games FROM ${from} ${base.sql} GROUP BY p.player_id) `
-    const rows = await pool.query(`${groupQueryPrefix}SELECT p.player_id::text AS player_id, p.player_name AS player_name, count(*)::int AS games, max(eligible.total_games)::int AS total_games, jsonb_build_object(${totalsJson}) AS stats FROM ${from} JOIN eligible ON eligible.player_id=p.player_id ${sql} GROUP BY p.player_id,p.player_name ORDER BY ${sortExpression} ${sortDirection} NULLS LAST,p.player_name ASC LIMIT $${values.length+1} OFFSET $${values.length+2}`,[...values,limit,offset])
+    const rows = await pool.query(`${groupQueryPrefix}SELECT p.player_id::text AS player_id, p.player_name AS player_name, count(*)::int AS games, max(eligible.total_games)::int AS total_games, jsonb_strip_nulls(jsonb_build_object(${totalsJson})) AS stats FROM ${from} JOIN eligible ON eligible.player_id=p.player_id ${sql} GROUP BY p.player_id,p.player_name ORDER BY ${sortExpression} ${sortDirection} NULLS LAST,p.player_name ASC LIMIT $${values.length+1} OFFSET $${values.length+2}`,[...values,limit,offset])
     const playerTotals = rows.rows.map(row => ({playerId:String(row.player_id),playerName:row.player_name,games:Number(row.games),totalGames:Number(row.total_games),stats:row.stats as Record<string,number>}))
     return {total:Number(totalResult.rows[0]?.count ?? 0),records:[],closest:[],coverage,playerTotals,matchingPerformances:Number(performanceResult.rows[0]?.count ?? 0)}
   }
@@ -235,7 +237,7 @@ export async function searchWnba(body: SearchBody){
   const sortColumns:Record<string,string>={date:'g.game_date',entity:entity,team:team,opponent:opponent,season:'g.season',result:`CASE WHEN ${alias}.team = g.home_team THEN g.home_score-g.away_score ELSE g.away_score-g.home_score END`,...statMap}
   const sortColumn=sortColumns[body.sortBy??'date']??'g.game_date'
   const sortDirection=body.sortDirection==='asc'?'ASC':'DESC'
-  const rows=await pool.query(`${queryPrefix}SELECT ${alias}.game_id, ${entity} AS entity_name, ${team} AS team, ${opponent} AS opponent, g.game_date, g.season, g.season_type, g.home_team, g.away_team, g.home_score, g.away_score, ${json} AS stats${useCareerYear?', cy.career_year AS career_year':''} FROM ${from} ${sql} ORDER BY ${sortColumn} ${sortDirection} NULLS LAST, g.game_date DESC, ${entity} ASC LIMIT $${values.length+1} OFFSET $${values.length+2}`,[...values,limit,offset])
+  const rows=await pool.query(`${queryPrefix}SELECT ${alias}.game_id, ${entity} AS entity_name, ${isPlayer?'p.player_id::text':'t.team'} AS entity_id, ${team} AS team, ${opponent} AS opponent, g.game_date, g.season, g.season_type, g.home_team, g.away_team, g.home_score, g.away_score, ${json} AS stats${useCareerYear?', cy.career_year AS career_year':''} FROM ${from} ${sql} ORDER BY ${sortColumn} ${sortDirection} NULLS LAST, g.game_date DESC, ${entity} ASC LIMIT $${values.length+1} OFFSET $${values.length+2}`,[...values,limit,offset])
   const total=count.rows[0]?.count??0
   const records=rows.rows.map(r=>toRecord(r,body.searchType))
   let closest:any[]=[]
@@ -243,7 +245,7 @@ export async function searchWnba(body: SearchBody){
   if(total===0 && activeConditions.length){
     const base=buildWhere(body,alias,statMap,false,coverage.startYear)
     const distanceOrder=buildDistanceOrder(activeConditions,statMap,base.values.length)
-    const candidates=await pool.query(`${queryPrefix}SELECT ${alias}.game_id, ${entity} AS entity_name, ${team} AS team, ${opponent} AS opponent, g.game_date, g.season, g.season_type, g.home_team, g.away_team, g.home_score, g.away_score, ${json} AS stats, ${distanceOrder.distanceSql} AS normalized_distance, ${distanceOrder.metSql} AS conditions_met FROM ${from} ${base.sql} ORDER BY normalized_distance ASC, conditions_met DESC, g.game_date DESC LIMIT 5`,[...base.values,...distanceOrder.values])
+    const candidates=await pool.query(`${queryPrefix}SELECT ${alias}.game_id, ${entity} AS entity_name, ${isPlayer?'p.player_id::text':'t.team'} AS entity_id, ${team} AS team, ${opponent} AS opponent, g.game_date, g.season, g.season_type, g.home_team, g.away_team, g.home_score, g.away_score, ${json} AS stats, ${distanceOrder.distanceSql} AS normalized_distance, ${distanceOrder.metSql} AS conditions_met FROM ${from} ${base.sql} ORDER BY normalized_distance ASC, conditions_met DESC, g.game_date DESC LIMIT 5`,[...base.values,...distanceOrder.values])
     closest=candidates.rows.map(r=>{
       const record=toRecord(r,body.searchType)
       const explanations=activeConditions.map(c=>explainClosestCondition(record.stats,c))
@@ -257,7 +259,7 @@ export async function searchWnba(body: SearchBody){
 
 function toRecord(r:any, searchType:'Player'|'Team'){
   const isHome=r.team===r.home_team; const teamScore=isHome?r.home_score:r.away_score; const oppScore=isHome?r.away_score:r.home_score
-  return {id:`WNBA-${searchType}-${r.game_id}-${r.entity_name}`,gameId:r.game_id,sport:'WNBA',searchType,entityName:r.entity_name,team:r.team,opponent:r.opponent,date:String(r.game_date).slice(0,10),season:r.season,gameStage:r.season_type,homeAway:isHome?'Home':'Away',result:teamScore>oppScore?'W':teamScore<oppScore?'L':'D',finalScore:`${teamScore}-${oppScore}`,careerYear:r.career_year===null||r.career_year===undefined?undefined:Number(r.career_year),stats:r.stats}
+  return {id:`WNBA-${searchType}-${r.game_id}-${r.entity_name}`,gameId:r.game_id,sport:'WNBA',searchType,entityName:r.entity_name,entityId:String(r.entity_id),team:r.team,opponent:r.opponent,date:(r.game_date instanceof Date ? [r.game_date.getFullYear(),String(r.game_date.getMonth()+1).padStart(2,'0'),String(r.game_date.getDate()).padStart(2,'0')].join('-') : String(r.game_date).slice(0,10)),season:r.season,gameStage:r.season_type,homeAway:isHome?'Home':'Away',result:teamScore>oppScore?'W':teamScore<oppScore?'L':'D',finalScore:`${teamScore}-${oppScore}`,careerYear:r.career_year===null||r.career_year===undefined?undefined:Number(r.career_year),stats:r.stats}
 }
 
 
@@ -291,7 +293,7 @@ function buildDistanceOrder(conditions:Condition[], stats:Record<string,string>,
 
 function normalizationScale(stat:string){
   const scales:Record<string,number>={points:8,rebounds:4,assists:3,steals:1,blocks:1,threePointersMade:2,threePointersAttempted:5,fieldGoalsMade:3,fieldGoalsAttempted:5,freeThrowsMade:3,freeThrowsAttempted:4,offensiveRebounds:2,defensiveRebounds:3,turnovers:2,personalFouls:2,minutes:6,fieldGoalPct:.08,threePointPct:.10,freeThrowPct:.10,plusMinus:8,pointDifferential:10,opponentPoints:10}
-  return scales[stat]??5
+  return advancedDefinition(stat)?.scale??scales[stat]??5
 }
 
 function explainClosestCondition(stats:Record<string,number|null>,c:Condition){

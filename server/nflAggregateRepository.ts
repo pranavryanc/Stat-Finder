@@ -1,3 +1,4 @@
+import { advancedAliases, aggregateAdvancedColumns, groupedSeasonRate, advancedDefinition } from './advancedStats.js'
 import { pool } from './db.js'
 import { NFL_TEAM_COVERAGE } from './nflCoverage.js'
 
@@ -34,6 +35,7 @@ type Body = {
 }
 
 const pAlias: Record<string, string> = {
+  ...advancedAliases('Player','NFL'),
   fantasyPointsStandard4: 'fantasy_points_standard_4',
   fantasyPointsStandard4PerGame: 'fantasy_points_standard_4_per_game',
   fantasyPointsStandard6: 'fantasy_points_standard_6',
@@ -86,6 +88,7 @@ const pAlias: Record<string, string> = {
 }
 
 const tAlias: Record<string, string> = {
+  ...advancedAliases('Team','NFL'),
   gamesPlayed: 'games_played',
   wins: 'wins',
   losses: 'losses',
@@ -624,7 +627,8 @@ function playerAgg(
       sum(p.extra_points_attempted) extra_points_attempted,
       sum(p.extra_points_made)/
         nullif(sum(p.extra_points_attempted),0)
-        extra_point_pct
+        extra_point_pct,
+      ${aggregateAdvancedColumns('Player','p','NFL')}
     FROM nfl_player_games p
     JOIN nfl_games g
       ON g.game_id=p.game_id
@@ -767,7 +771,8 @@ function teamAgg(
       ${sumStat('t.turnover_differential', 'turnoverDifferential')} turnover_differential,
 
       ${sumStat('t.point_differential', 'pointDifferential')} point_differential,
-      ${avgStat('t.point_differential', 'pointDifferentialPerGame')} point_differential_per_game
+      ${avgStat('t.point_differential', 'pointDifferentialPerGame')} point_differential_per_game,
+      ${aggregateAdvancedColumns('Team','t','NFL')}
 
     FROM nfl_team_games t
     JOIN nfl_games g
@@ -932,7 +937,7 @@ function closestExpressions(
       alias[c.statistic]
 
     const scale =
-      aggScale[c.statistic] ?? 5
+      advancedDefinition(c.statistic)?.scale ?? aggScale[c.statistic] ?? 5
 
     values.push(c.value)
 
@@ -1134,6 +1139,7 @@ function rec(
       body.scope,
     entityName:
       row.entity_name,
+    entityId: String(row.row_id),
     team:
       row.team,
     opponent: '—',
@@ -1226,7 +1232,8 @@ export async function searchNflAggregate(
       .map(c => c.statistic))]
     if (!groupedStats.length) return {total:0,records:[],closest:[],coverage:{startSeason:'',endSeason:'',startYear:0,endYear:0,limitingStatistic:null,message:'No grouped stat conditions.'},playerTotals:[],matchingPerformances:0}
     const rateKeys = new Set(['completionPercentage','passerRating','yardsPerCarry','yardsPerReception','fieldGoalPct','extraPointPct',...groupedStats.filter(key => key.endsWith('PerGame'))])
-    const totalsJson = groupedStats.map(key => `'${key}',ROUND((COALESCE(${rateKeys.has(key) ? `AVG(${alias[key]})` : `SUM(${alias[key]})`},0))::numeric,2)`).join(',')
+    const groupedRate=(key:string)=>groupedSeasonRate(key,'p','NFL')??`COALESCE(${rateKeys.has(key)?`AVG(p.${alias[key]})`:`SUM(p.${alias[key]})`},0)`
+    const totalsJson=groupedStats.map(key=>`'${key}',ROUND((${groupedRate(key)})::numeric,3)`).join(',')
     const direction = body.sortDirection === 'asc' ? 'ASC' : 'DESC'
     const limit = Math.min(body.limit ?? 50, 200)
     const offset = Math.max(body.offset ?? 0, 0)
@@ -1242,12 +1249,11 @@ export async function searchNflAggregate(
       : sortKey === 'totalSeasons' ? 'max(e.total_seasons)'
       : sortKey === 'percentSeasons' ? 'count(*)::numeric/NULLIF(max(e.total_seasons),0)'
       : sortKey === 'matchingSeasons' ? 'count(*)'
-      : groupedStats.includes(sortKey) ? (rateKeys.has(sortKey) ? `AVG(p.${alias[sortKey]})` : `SUM(p.${alias[sortKey]})`)
-      : (rateKeys.has(groupedStats[0]) ? `AVG(p.${alias[groupedStats[0]]})` : `SUM(p.${alias[groupedStats[0]]})`)
+      : groupedRate(groupedStats.includes(sortKey)?sortKey:groupedStats[0])
     const groupedValues = [...b.values, ...groupedCondition.values]
     const totalResult = await pool.query(`${eligiblePrefix} SELECT count(DISTINCT p.row_id)::int total FROM agg p ${groupedCondition.sql}`, groupedValues)
     const performanceResult = await pool.query(`${eligiblePrefix} SELECT count(*)::int total FROM agg p ${groupedCondition.sql}`, groupedValues)
-    const rows = await pool.query(`${eligiblePrefix} SELECT p.row_id::text player_id,p.entity_name player_name,count(*)::int seasons,COALESCE(sum(p.games_played),0)::int games,max(e.total_seasons)::int total_seasons,max(e.total_games)::int total_games,jsonb_build_object(${totalsJson}) stats FROM agg p JOIN eligible e ON e.row_id=p.row_id ${groupedCondition.sql} GROUP BY p.row_id,p.entity_name ORDER BY ${sortExpr} ${direction} NULLS LAST,p.entity_name ASC LIMIT $${groupedValues.length+1} OFFSET $${groupedValues.length+2}`, [...groupedValues,limit,offset])
+    const rows = await pool.query(`${eligiblePrefix} SELECT p.row_id::text player_id,p.entity_name player_name,count(*)::int seasons,COALESCE(sum(p.games_played),0)::int games,max(e.total_seasons)::int total_seasons,max(e.total_games)::int total_games,jsonb_strip_nulls(jsonb_build_object(${totalsJson})) stats FROM agg p JOIN eligible e ON e.row_id=p.row_id ${groupedCondition.sql} GROUP BY p.row_id,p.entity_name ORDER BY ${sortExpr} ${direction} NULLS LAST,p.entity_name ASC LIMIT $${groupedValues.length+1} OFFSET $${groupedValues.length+2}`, [...groupedValues,limit,offset])
     const meta = (await pool.query('SELECT min(season) min,max(season) max FROM nfl_games')).rows[0]
     return {
       total: Number(totalResult.rows[0]?.total ?? 0), records: [], closest: [], coverage: {startSeason:String(meta.min),endSeason:String(meta.max),startYear:Number(meta.min),endYear:Number(meta.max),limitingStatistic:null,message:'NFL player coverage uses historical game-level data from 1920 onward. Historical field availability varies by statistic.'},

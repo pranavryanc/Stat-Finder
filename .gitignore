@@ -12,3 +12,7 @@ historical_nfl_source/
 
 # Installed JavaScript dependencies
 /node_modules/
+
+# Browser test output
+/test-results/
+/playwright-report/

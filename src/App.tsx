@@ -1,3 +1,5 @@
+import { GRAPH_LIMIT, toGraphRows, finiteStat, trendSeries, csvGraph, type GraphRow } from './lib/graphData'
+import { advancedDefinitions, advancedDefinition } from '../server/advancedStats'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { getNbaBoxScore, getNbaMeta, getNbaNearestCalendarDay, searchNba, searchNbaAggregate, type NbaCoverage } from './services/nbaApi'
 import {
@@ -132,6 +134,8 @@ export default function App() {
   const [matchingPerformances, setMatchingPerformances] = useState(0)
   const [conditions, setConditions] = useState<StatCondition[]>([])
   const [results, setResults] = useState<GameRecord[] | null>(null)
+  const [graphQuery,setGraphQuery]=useState<{version:number;load:()=>Promise<GraphRow[]>}|null>(null)
+  const graphVersion=useRef(0)
   const [selectedPerformance, setSelectedPerformance] = useState<GameRecord | null>(null)
   const [selectedBoxScore, setSelectedBoxScore] = useState<GameBoxScore | null>(null)
   const [shareOpen, setShareOpen] = useState(false)
@@ -159,10 +163,11 @@ export default function App() {
             : nflAggregateStatDefinitions.Season?.Team) ?? [])
         : (nflAggregateStatDefinitions[searchScope]?.[searchType] ?? [])
   const rawDefs = useMemo(() => {
-    if (sport !== 'NFL' || searchType !== 'Player') return baseRawDefs
+    const withAdvanced = [...baseRawDefs, ...advancedDefinitions(sport, searchType)]
+    if (sport !== 'NFL' || searchType !== 'Player') return withAdvanced
     const totalKey = nflFantasyKey(nflReceptionScoring, nflPassingTdPoints)
     const perGameKey = nflFantasyKey(nflReceptionScoring, nflPassingTdPoints, true)
-    return baseRawDefs
+    return withAdvanced
       .filter(def => !def.key.startsWith('fantasyPoints') || def.key === totalKey || def.key === perGameKey)
       .map(def => def.key === totalKey ? {...def,label:'Fantasy Points'} : def.key === perGameKey ? {...def,label:'Fantasy Points Per Game'} : def)
   }, [baseRawDefs, sport, searchType, nflReceptionScoring, nflPassingTdPoints])
@@ -406,11 +411,19 @@ export default function App() {
       setLoading(true)
       const commonGamePayload={ searchType, gameStage, seasonOperator, seasonValue, seasonSecondValue, careerYearOperator, careerYearValue, careerYearSecondValue, team: teamFilter, opponent: opponentFilter, player: searchType === 'Player' ? playerFilter : 'Any', position: searchType === 'Player' ? positionFilter : 'Any', resultFilter, dayOfWeek: dayOfWeekFilter, month: monthFilter, specificDate: specificDateFilter, playoffRound: playoffRoundFilter, periodFilter: nflPeriodFilter, conditions: currentConditions, limit:PAGE_SIZE, offset:nextPage*PAGE_SIZE, sortBy:nextSortBy, sortDirection:nextSortDirection, groupByPlayer:groupPlayers && searchType === 'Player' && searchScope === 'Game' }
       const commonAggregatePayload={ scope:searchScope as Exclude<SearchScope,'Game'>, searchType, gameStage, seasonOperator, seasonValue, seasonSecondValue, careerYearOperator, careerYearValue, careerYearSecondValue, team:teamFilter, player:searchType==='Player'?playerFilter:'Any', position:searchType==='Player'?positionFilter:'Any', dayOfWeek:dayOfWeekFilter, month:monthFilter, specificDate:specificDateFilter, playoffRound:playoffRoundFilter, periodFilter:nflPeriodFilter, conditions:currentConditions, limit:PAGE_SIZE, offset:nextPage*PAGE_SIZE, sortBy:nextSortBy, sortDirection:nextSortDirection, groupByPlayer:groupPlayers && searchType==='Player' && searchScope==='Season' }
-      const response = sport === 'NBA'
-        ? (searchScope === 'Game' ? await searchNba(commonGamePayload) : await searchNbaAggregate(commonAggregatePayload))
+      const request=(limit:number,offset:number)=>sport === 'NBA'
+        ? (searchScope === 'Game' ? searchNba({...commonGamePayload,limit,offset}) : searchNbaAggregate({...commonAggregatePayload,limit,offset}))
         : sport === 'WNBA'
-          ? (searchScope === 'Game' ? await searchWnba(commonGamePayload) : await searchWnbaAggregate(commonAggregatePayload))
-          : (searchScope === 'Game' ? await searchNfl(commonGamePayload) : await searchNflAggregate(commonAggregatePayload))
+          ? (searchScope === 'Game' ? searchWnba({...commonGamePayload,limit,offset}) : searchWnbaAggregate({...commonAggregatePayload,limit,offset}))
+          : (searchScope === 'Game' ? searchNfl({...commonGamePayload,limit,offset}) : searchNflAggregate({...commonAggregatePayload,limit,offset}))
+      const response=await request(PAGE_SIZE,nextPage*PAGE_SIZE)
+      const grouped=groupPlayers && searchType==='Player' && (searchScope==='Game'||searchScope==='Season')
+      setGraphQuery({version:++graphVersion.current,load:async()=>{
+        const full=await request(GRAPH_LIMIT,0)
+        const rows=toGraphRows(full.records,grouped?full.playerTotals??[]:undefined)
+        if(full.total!==response.total || full.total>GRAPH_LIMIT || rows.length!==full.total)throw new Error('Search results changed or exceed the graph limit. Run the search again or narrow the filters.')
+        return rows
+      }})
       setResults(response.records)
       setPlayerTotals(groupPlayers && searchType === 'Player' && (searchScope === 'Game' || searchScope === 'Season') ? response.playerTotals ?? [] : null)
       setMatchingPerformances(response.matchingPerformances ?? 0)
@@ -786,6 +799,7 @@ export default function App() {
               {searchScope === 'Game' && <div className="rounded-xl bg-black/20 px-3 py-2 text-sm"><span className="text-slate-400">Opponent</span><span className="float-right ml-3 max-w-[58%] break-words text-right font-bold text-cyan-300">{opponentFilter.replaceAll('\|\|', ', ')}</span></div>}
               {searchType === 'Player' && <div className="rounded-xl bg-black/20 px-3 py-2 text-sm"><span className="text-slate-400">Position</span><span className="float-right ml-3 max-w-[58%] break-words text-right font-bold text-cyan-300">{positionFilter.replaceAll('\|\|', ', ')}</span></div>}
               {searchScope === 'Game' && <div className="rounded-xl bg-black/20 px-3 py-2 text-sm"><span className="text-slate-400">Result</span><span className="float-right ml-3 max-w-[58%] break-words text-right font-bold text-cyan-300">{resultFilter === 'Any' ? 'Any' : resultFilter === 'W' ? 'Win' : resultFilter === 'L' ? 'Loss' : 'Draw'}</span></div>}
+              {sport === 'NFL' && activeConditions.some(c=>advancedDefinitions('NFL',searchType).some(d=>d.key===c.statistic)) && <div className="rounded-xl border border-cyan-400/15 bg-cyan-400/[.05] px-3 py-3 text-xs leading-5 text-slate-400">Advanced NFL rates use 1999 onward, when the required inputs are available. Earlier records remain available for traditional statistics.</div>}
               {sport !== 'NFL' && nbaCoverage && <div className="rounded-xl border border-cyan-400/15 bg-cyan-400/[.05] px-3 py-3 text-xs leading-5 text-slate-400"><div className="font-bold text-cyan-300">Effective historical coverage: {nbaCoverage.startSeason} – {nbaCoverage.endSeason}</div><div className="mt-1">{nbaCoverage.message}</div></div>}
             </div>
             <div className="mt-4 space-y-2">{activeConditions.length ? activeConditions.map(c => { const def = defs.find(d => d.key === c.statistic); const op = { gte: '≥', eq: '=', lte: '≤', between: 'between', any: '' }[c.operator]; return <div key={c.statistic} className="rounded-xl bg-black/20 px-3 py-2 text-sm"><span className="text-slate-400">{def?.label}</span><span className="float-right ml-3 max-w-[58%] break-words text-right font-bold text-cyan-300">{op} {c.value}{c.operator === 'between' ? ` – ${c.secondValue ?? '?'}` : ''}</span></div> }) : <div className="rounded-xl border border-dashed border-white/10 px-3 py-5 text-center text-sm text-slate-500">No active stat filters yet. You can search now to browse all performances, then narrow the results with any filter.</div>}</div>
@@ -796,7 +810,7 @@ export default function App() {
 
         {results !== null && <section ref={resultsRef} className="mt-7 scroll-mt-24 rounded-2xl border border-white/10 bg-white/[.035] p-4 md:p-6">
           {hasDisplayedResults ? <>
-            <div className="flex flex-wrap items-end justify-between gap-3"><div><div className="text-xs font-bold uppercase tracking-widest text-cyan-300">{showPlayerTotals?'Grouped Search Results':hasStatConditions?'Search Results':'Browse Results'}</div><div className="mt-1 flex flex-wrap items-center gap-3"><h2 className="text-2xl font-black sm:text-3xl">{totalResults.toLocaleString()} {showPlayerTotals ? (totalResults === 1 ? 'Player' : 'Players') : totalResults === 1 ? searchScope : `${searchScope} Performances`} Found</h2>{rarity && !showPlayerTotals && <RarityBadge rarityKey={rarity.key} label={rarity.label} />}</div>{showPlayerTotals ? <p className="mt-2 text-sm text-slate-500">Totals are calculated across {matchingPerformances.toLocaleString()} matching {searchScope === 'Season' ? 'seasons' : 'game performances'}. Rate stats show their average across matching {searchScope === 'Season' ? 'seasons' : 'games'}.</p> : !hasStatConditions&&<p className="mt-2 text-sm text-slate-500">Showing all performances that match the selected non-stat filters. Add a stat condition anytime to calculate rarity.</p>}{nbaCoverage && <p className="mt-2 text-sm text-slate-500">Historical coverage for this search: <span className="font-bold text-slate-300">{nbaCoverage.startSeason} – {nbaCoverage.endSeason}</span>.</p>}</div><div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">{canAggregatePlayers&&<label className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold ${hasStatConditions?'cursor-pointer border-cyan-400/20 bg-cyan-400/[.07] text-cyan-200':'cursor-not-allowed border-white/10 bg-white/[.03] text-slate-500'}`}><input type="checkbox" checked={aggregateByPlayer} disabled={!hasStatConditions||loading} onChange={event=>changeAggregateByPlayer(event.target.checked)} className="accent-cyan-400"/>Aggregate by player</label>}<button onClick={()=>setShareOpen(true)} className="rounded-xl border border-cyan-400/20 bg-cyan-400/[.07] px-3 py-2 text-xs font-black text-cyan-200 hover:bg-cyan-400/[.12]">Share Result</button><div className="max-w-full rounded-full bg-white/5 px-3 py-1.5 text-[11px] font-semibold text-slate-400 sm:text-xs">{sport === 'NBA' ? 'NBA Stats database' : sport === 'WNBA' ? 'WNBA Stats database' : 'Historical NFL + nflverse database'}</div></div></div>
+            <div className="flex flex-wrap items-end justify-between gap-3"><div><div className="text-xs font-bold uppercase tracking-widest text-cyan-300">{showPlayerTotals?'Grouped Search Results':hasStatConditions?'Search Results':'Browse Results'}</div><div className="mt-1 flex flex-wrap items-center gap-3"><h2 className="text-2xl font-black sm:text-3xl">{totalResults.toLocaleString()} {showPlayerTotals ? (totalResults === 1 ? 'Player' : 'Players') : totalResults === 1 ? searchScope : `${searchScope} Performances`} Found</h2>{rarity && !showPlayerTotals && <RarityBadge rarityKey={rarity.key} label={rarity.label} />}</div>{showPlayerTotals ? <p className="mt-2 text-sm text-slate-500">Totals are calculated across {matchingPerformances.toLocaleString()} matching {searchScope === 'Season' ? 'seasons' : 'game performances'}. Advanced rates are calculated from combined components; traditional rates use the existing averaging rules.</p> : !hasStatConditions&&<p className="mt-2 text-sm text-slate-500">Showing all performances that match the selected non-stat filters. Add a stat condition anytime to calculate rarity.</p>}{nbaCoverage && <p className="mt-2 text-sm text-slate-500">Historical coverage for this search: <span className="font-bold text-slate-300">{nbaCoverage.startSeason} – {nbaCoverage.endSeason}</span>.</p>}</div><div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">{canAggregatePlayers&&<label className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold ${hasStatConditions?'cursor-pointer border-cyan-400/20 bg-cyan-400/[.07] text-cyan-200':'cursor-not-allowed border-white/10 bg-white/[.03] text-slate-500'}`}><input type="checkbox" checked={aggregateByPlayer} disabled={!hasStatConditions||loading} onChange={event=>changeAggregateByPlayer(event.target.checked)} className="accent-cyan-400"/>Aggregate by player</label>}<button onClick={()=>setShareOpen(true)} className="rounded-xl border border-cyan-400/20 bg-cyan-400/[.07] px-3 py-2 text-xs font-black text-cyan-200 hover:bg-cyan-400/[.12]">Share Result</button><div className="max-w-full rounded-full bg-white/5 px-3 py-1.5 text-[11px] font-semibold text-slate-400 sm:text-xs">{sport === 'NBA' ? 'NBA Stats database' : sport === 'WNBA' ? 'WNBA Stats database' : 'Historical NFL + nflverse database'}</div></div></div>
             <div className="mt-4 flex flex-col gap-3 rounded-2xl border border-white/8 bg-black/20 p-3 sm:flex-row sm:items-end sm:justify-between">
               <div><div className="text-xs font-bold uppercase tracking-wider text-slate-500">Showing {showPlayerTotals?'players':'performances'}</div><div className="mt-1 text-sm font-semibold text-slate-300">{(page*PAGE_SIZE+1).toLocaleString()}–{Math.min((page+1)*PAGE_SIZE,totalResults).toLocaleString()} of {totalResults.toLocaleString()}</div></div>
               <div className="flex flex-col gap-2 sm:flex-row">
@@ -805,6 +819,7 @@ export default function App() {
               </div>
             </div>
             <ActiveFilters conditions={activeConditions} defs={defs} gameStage={gameStage} seasonOperator={seasonOperator} seasonValue={seasonValue} seasonSecondValue={seasonSecondValue} careerYearOperator={searchType==='Player'?careerYearOperator:'Any'} careerYearValue={careerYearValue} careerYearSecondValue={careerYearSecondValue} dayOfWeek={dayOfWeekFilter} month={monthFilter} specificDate={specificDateFilter} playoffRound={(sport==='NBA'||sport==='WNBA')?playoffRoundFilter:'Any'} periodFilter={sport==='NFL'?nflPeriodFilter:'Any'} team={teamFilter} opponent={opponentFilter} player={searchType==='Player'?playerFilter:'Any'} position={searchType==='Player'?positionFilter:'Any'} result={resultFilter} onClearStat={stat=>setConditions(prev=>prev.filter(c=>c.statistic!==stat))} onClearGameStage={()=>setGameStage('Any')} onClearSeason={()=>{setSeasonOperator('Any');setSeasonValue('');setSeasonSecondValue('')}} onClearCareerYear={()=>{setCareerYearOperator('Any');setCareerYearValue('');setCareerYearSecondValue('')}} onClearDayOfWeek={()=>setDayOfWeekFilter('Any')} onClearMonth={()=>setMonthFilter('Any')} onClearSpecificDate={()=>setSpecificDateFilter('')} onClearPlayoffRound={()=>setPlayoffRoundFilter('Any')} onClearPeriodFilter={()=>setNflPeriodFilter('Any')} onClearTeam={()=>setTeamFilter('Any')} onClearOpponent={()=>setOpponentFilter('Any')} onClearPlayer={()=>setPlayerFilter('Any')} onClearPosition={()=>setPositionFilter('Any')} onClearResult={()=>setResultFilter('Any')} />
+            <ResultGraph key={graphQuery?.version??0} rows={toGraphRows(results,showPlayerTotals?playerTotals??[]:undefined)} defs={defs} total={totalResults} load={graphQuery?.load} />
             {showPlayerTotals ? <PlayerTotalsTable rows={playerTotals ?? []} conditions={activeConditions} defs={defs} rateStatistics={rateStatistics} scope={searchScope} sortBy={sortBy} sortDirection={sortDirection} onSort={changeGroupedSort} /> : <><p className="mt-3 text-sm text-slate-500">Select any performance to view details, then open the full game box score.</p><div className="mt-5 grid gap-3">{results.map(record => <ResultCard key={record.id} record={record} conditions={activeConditions} defs={defs} sortBy={sortBy} sortLabel={sortOptions.find(option => option.value === sortBy)?.label ?? 'Date'} onOpen={setSelectedPerformance} />)}</div></>}
             {totalResults > PAGE_SIZE && <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/8 pt-5"><button disabled={page===0||loading} onClick={()=>changePage(page-1)} className="flex-1 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-bold text-slate-300 disabled:cursor-not-allowed disabled:opacity-35 sm:flex-none">← Previous</button><div className="text-sm font-semibold text-slate-400">Page {page+1} of {Math.ceil(totalResults/PAGE_SIZE).toLocaleString()}</div><button disabled={(page+1)*PAGE_SIZE>=totalResults||loading} onClick={()=>changePage(page+1)} className="flex-1 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-bold text-slate-300 disabled:cursor-not-allowed disabled:opacity-35 sm:flex-none">Next →</button></div>}
           </> : <>
@@ -857,7 +872,7 @@ function ExplorePage({ onTrySearch }: { onTrySearch:(search:ExploreSearch, selec
   const visible=category==='All'?sportSearches:sportSearches.filter(search=>search.category===category)
 
   const conditionText=(search:ExploreSearch)=>search.conditions.map(condition=>{
-    const def=statDefinitions[search.sport === 'WNBA' ? 'NBA' : search.sport][search.searchType].find(item=>item.key===condition.statistic)
+    const def=[...statDefinitions[search.sport][search.searchType],...advancedDefinitions(search.sport,search.searchType)].find(item=>item.key===condition.statistic)
     const op={gte:'≥',eq:'=',lte:'≤',between:'Between',any:''}[condition.operator]
     return `${def?.label ?? condition.statistic} ${op} ${condition.value ?? ''}${condition.operator==='between'?`–${condition.secondValue ?? ''}`:''}`
   })
@@ -888,7 +903,7 @@ function HistoryPage({entries,onRerun,onEdit,onDelete,onClear,onExplore}:{entrie
   const conditionLabel=(entry:SearchHistoryEntry,condition:StatCondition)=>{
     const entryScope=entry.searchScope ?? 'Game'
     const entryDefs=entryScope==='Game'?statDefinitions[entry.sport === 'WNBA' ? 'NBA' : entry.sport][entry.searchType]:(entry.sport==='NFL'?(nflAggregateStatDefinitions[entryScope]?.[entry.searchType]??[]):(aggregateStatDefinitions[entryScope]?.[entry.searchType]??[]))
-    const def=entryDefs.find(item=>item.key===condition.statistic)
+    const def=[...entryDefs,...advancedDefinitions(entry.sport,entry.searchType)].find(item=>item.key===condition.statistic)
     const op={gte:'≥',eq:'=',lte:'≤',between:'Between',any:''}[condition.operator]
     return `${def?.label ?? condition.statistic} ${op} ${condition.value ?? ''}${condition.operator==='between'?`–${condition.secondValue ?? ''}`:''}`
   }
@@ -966,7 +981,7 @@ function ResultCard({ record, conditions, defs, closestInfo, sortBy, sortLabel, 
 }
 
 function PlayerTotalsTable({ rows, conditions, defs, rateStatistics, scope, sortBy, sortDirection, onSort }: { rows: PlayerAggregate[]; conditions: StatCondition[]; defs: {key:string;label:string}[]; rateStatistics: Set<string>; scope: SearchScope; sortBy:string; sortDirection:SortDirection; onSort:(key:string)=>void }) {
-  const formatValue = (value:number) => Number.isInteger(value) ? value.toLocaleString() : value.toLocaleString(undefined,{maximumFractionDigits:2})
+  const formatValue = (value:number) => Number.isInteger(value) ? value.toLocaleString() : value.toLocaleString(undefined,{maximumFractionDigits:3})
   const periodLabel = scope === 'Season' ? 'Seasons' : 'Games'
   const totalCount = (row:PlayerAggregate) => scope === 'Season' ? row.totalSeasons ?? row.games : row.totalGames ?? row.games
   const matchingCount = (row:PlayerAggregate) => scope === 'Season' ? row.seasons ?? row.games : row.games
@@ -976,8 +991,8 @@ function PlayerTotalsTable({ rows, conditions, defs, rateStatistics, scope, sort
   const header = (label:string,key:string,right=false) => <button type="button" onClick={()=>onSort(key)} className={`inline-flex items-center gap-1 rounded-md text-left transition hover:text-cyan-200 focus:outline-none focus:ring-2 focus:ring-cyan-400/60 ${right?'justify-end':''}`} aria-label={`Sort by ${label}${sortBy===key?`, currently ${sortDirection==='asc'?'ascending':'descending'}`:''}`}>{label}<span className={sortBy===key?'text-cyan-300':'text-slate-700'}>{sortBy===key?(sortDirection==='asc'?'↑':'↓'):'↕'}</span></button>
   return <div className="mt-5 overflow-x-auto rounded-2xl border border-white/8 bg-black/20">
     <table className="w-full min-w-max text-left text-sm">
-      <thead className="bg-white/[.035] text-[11px] font-bold uppercase tracking-wider text-slate-500"><tr><th className="px-4 py-3">{header('Player','entity')}</th>{scope==='Season'&&<><th className="px-4 py-3 text-right">{header('Total Games','totalGames',true)}</th><th className="px-4 py-3 text-right">{header('% Games','percentGames',true)}</th></>}<th className="px-4 py-3 text-right">{header(`Total ${periodLabel}`,totalKey,true)}</th><th className="px-4 py-3 text-right">{header(`% ${periodLabel}`,percentKey,true)}</th>{scope==='Season'&&<th className="px-4 py-3 text-right">{header('Matching Games','matchingGames',true)}</th>}<th className="px-4 py-3 text-right">{header(`Matching ${periodLabel}`,matchingKey,true)}</th>{conditions.map(condition=>{const label=defs.find(definition=>definition.key===condition.statistic)?.label??condition.statistic;return <th key={condition.statistic} className="px-4 py-3 text-right">{header(rateStatistics.has(condition.statistic)?`Avg. ${label}`:`Total ${label}`,condition.statistic,true)}</th>})}</tr></thead>
-      <tbody className="divide-y divide-white/5">{rows.map(row=>{const total=totalCount(row);const matching=matchingCount(row);const percentage=total?100*matching/total:0;const gameTotal=row.totalGames??row.games;const gameMatch=row.games;return <tr key={row.playerId} className="hover:bg-white/[.025]"><th scope="row" className="whitespace-nowrap px-4 py-3 font-bold text-slate-100">{row.playerName}</th>{scope==='Season'&&<><td className="px-4 py-3 text-right tabular-nums text-slate-400">{gameTotal.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums text-slate-400">{gameTotal?`${(100*gameMatch/gameTotal).toLocaleString(undefined,{maximumFractionDigits:1})}%`:'—'}</td></>}<td className="px-4 py-3 text-right tabular-nums text-slate-400">{total.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums text-slate-400">{total?`${percentage.toLocaleString(undefined,{maximumFractionDigits:1})}%`:'—'}</td>{scope==='Season'&&<td className="px-4 py-3 text-right tabular-nums text-slate-400">{gameMatch.toLocaleString()}</td>}<td className="px-4 py-3 text-right tabular-nums text-slate-400">{matching.toLocaleString()}</td>{conditions.map(condition=><td key={condition.statistic} className="px-4 py-3 text-right font-semibold tabular-nums text-cyan-200">{row.stats[condition.statistic] === undefined ? '—' : formatValue(row.stats[condition.statistic])}</td>)}</tr>})}</tbody>
+      <thead className="bg-white/[.035] text-[11px] font-bold uppercase tracking-wider text-slate-500"><tr><th className="px-4 py-3">{header('Player','entity')}</th>{scope==='Season'&&<><th className="px-4 py-3 text-right">{header('Total Games','totalGames',true)}</th><th className="px-4 py-3 text-right">{header('% Games','percentGames',true)}</th></>}<th className="px-4 py-3 text-right">{header(`Total ${periodLabel}`,totalKey,true)}</th><th className="px-4 py-3 text-right">{header(`% ${periodLabel}`,percentKey,true)}</th>{scope==='Season'&&<th className="px-4 py-3 text-right">{header('Matching Games','matchingGames',true)}</th>}<th className="px-4 py-3 text-right">{header(`Matching ${periodLabel}`,matchingKey,true)}</th>{conditions.map(condition=>{const label=defs.find(definition=>definition.key===condition.statistic)?.label??condition.statistic;return <th key={condition.statistic} className="px-4 py-3 text-right">{header(advancedDefinition(condition.statistic)?label:rateStatistics.has(condition.statistic)?`Avg. ${label}`:`Total ${label}`,condition.statistic,true)}</th>})}</tr></thead>
+      <tbody className="divide-y divide-white/5">{rows.map(row=>{const total=totalCount(row);const matching=matchingCount(row);const percentage=total?100*matching/total:0;const gameTotal=row.totalGames??row.games;const gameMatch=row.games;return <tr key={row.playerId} className="hover:bg-white/[.025]"><th scope="row" className="whitespace-nowrap px-4 py-3 font-bold text-slate-100">{row.playerName}</th>{scope==='Season'&&<><td className="px-4 py-3 text-right tabular-nums text-slate-400">{gameTotal.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums text-slate-400">{gameTotal?`${(100*gameMatch/gameTotal).toLocaleString(undefined,{maximumFractionDigits:1})}%`:'—'}</td></>}<td className="px-4 py-3 text-right tabular-nums text-slate-400">{total.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums text-slate-400">{total?`${percentage.toLocaleString(undefined,{maximumFractionDigits:1})}%`:'—'}</td>{scope==='Season'&&<td className="px-4 py-3 text-right tabular-nums text-slate-400">{gameMatch.toLocaleString()}</td>}<td className="px-4 py-3 text-right tabular-nums text-slate-400">{matching.toLocaleString()}</td>{conditions.map(condition=><td key={condition.statistic} className="px-4 py-3 text-right font-semibold tabular-nums text-cyan-200">{row.stats[condition.statistic] == null ? '—' : formatValue(row.stats[condition.statistic])}</td>)}</tr>})}</tbody>
     </table>
   </div>
 }
@@ -1032,3 +1047,77 @@ function PlayerBoxScore({ players, sport }: { players:GameBoxScore['playerStats'
 function DetailTile({ label, value }: { label:string; value:string }) { return <div className="rounded-xl border border-white/8 bg-black/20 px-3 py-3"><div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{label}</div><div className="mt-1 text-sm font-bold text-slate-200">{value}</div></div> }
 function formatStatKey(key:string){return key.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase())}
 function shortStat(key:string){const labels:Record<string,string>={minutes:'MIN',points:'PTS',rebounds:'REB',assists:'AST',steals:'STL',blocks:'BLK',fieldGoalsMade:'FGM',fieldGoalsAttempted:'FGA',threePointersMade:'3PM',turnovers:'TOV',passingYards:'PASS YDS',passingTouchdowns:'PASS TD',interceptions:'INT',rushingYards:'RUSH YDS',rushingTouchdowns:'RUSH TD',receptions:'REC',receivingYards:'REC YDS',receivingTouchdowns:'REC TD',sacks:'SACK'};return labels[key]??formatStatKey(key)}
+
+// All-results mode is bounded and reuses the exact successful search request.
+function ResultGraph({rows,defs,total,load}:{rows:GraphRow[];defs:{key:string;label:string}[];total:number;load?:()=>Promise<GraphRow[]>}){
+  const [xChoice,setXChoice]=useState('')
+  const [yChoice,setYChoice]=useState('')
+  const [mode,setMode]=useState<'scatter'|'trend'>('scatter')
+  const [entityChoice,setEntityChoice]=useState('')
+  const [allRows,setAllRows]=useState<GraphRow[]|null>(null)
+  const [loading,setLoading]=useState(false)
+  const [error,setError]=useState('')
+  const data=allRows??rows
+  const complete=data.length===total
+  const available=defs.filter(d=>data.some(r=>finiteStat(r.stats[d.key])))
+  const entities=Array.from(new Map(data.filter(r=>r.entityId&&finiteStat(r.time)).map(r=>[r.entityId!,r.entityName])))
+  const canTrend=entities.length>0
+  const trend=mode==='trend'&&canTrend
+  const entity=entities.find(([id])=>id===entityChoice)??entities[0]
+  const x=available.find(d=>d.key===xChoice)??available[0]
+  const y=available.find(d=>d.key===yChoice)??available[1]??available[0]
+  if(!x||!y)return null
+  const series=trend?trendSeries(data,entity[0],y.key):[]
+  const points=trend?series.flatMap(p=>p.value===null?[]:[{x:p.time,y:p.value,label:p.label}]):data.flatMap(r=>{
+    const a=r.stats[x.key],b=r.stats[y.key]
+    return finiteStat(a)&&finiteStat(b)?[{x:a,y:b,label:r.label}]:[]
+  })
+  const domain=(values:number[])=>{
+    if(!values.length)return [0,1]
+    const lo=Math.min(...values),hi=Math.max(...values)
+    const pad=lo===hi?Math.max(trend&&series.some(p=>/^\d{4}-\d{2}-\d{2}$/.test(p.label))?86400000:Math.abs(lo)*.002,0.01):(hi-lo)*.06
+    return [lo-pad,hi+pad]
+  }
+  const [xmin,xmax]=domain(trend?series.map(p=>p.time):points.map(p=>p.x)),[ymin,ymax]=domain(points.map(p=>p.y))
+  const sx=(v:number)=>64+(v-xmin)/(xmax-xmin)*456
+  const sy=(v:number)=>232-(v-ymin)/(ymax-ymin)*192
+  const tick=(v:number)=>Number(v.toPrecision(4)).toLocaleString()
+  const dateAxis=trend&&series.some(p=>/^\d{4}-\d{2}-\d{2}$/.test(p.label))
+  const timeTick=(v:number)=>dateAxis?new Date(v).toISOString().slice(0,10):String(Math.round(v))
+  const selectClass='mt-1 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-slate-100'
+  // Break each line at missing observations; never join across missing values.
+  const path=series.map((p,i)=>p.value===null?'':((i===0||series[i-1].value===null)?'M':'L')+sx(p.time)+','+sy(p.value)).filter(Boolean).join(' ')
+  async function loadAll(){
+    if(!load||loading)return
+    setLoading(true);setError('')
+    try{setAllRows(await load())}catch(e){setError(e instanceof Error?e.message:'Graph data could not be loaded.')}finally{setLoading(false)}
+  }
+  function download(){
+    const blob=new Blob([csvGraph(trend?data.filter(r=>r.entityId===entity[0]):data,trend?[y.key]:Array.from(new Set([x.key,y.key])))],{type:'text/csv;charset=utf-8'})
+    const url=URL.createObjectURL(blob)
+    const a=document.createElement('a');a.href=url;a.download='stat-finder-graph.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
+  }
+  return <details className="mt-4 rounded-xl border border-white/10 bg-black/15 p-4">
+    <summary className="cursor-pointer font-semibold text-cyan-300">Graph results</summary>
+    <p className="mt-2 text-sm text-slate-400">{complete?'All matching rows loaded.':'Current result page only.'} {data.length.toLocaleString()} of {total.toLocaleString()} matching rows. Missing values are omitted; filters can exclude other dates or seasons.</p>
+    <div className="mt-3 flex flex-wrap gap-2">
+      {!complete&&total<=GRAPH_LIMIT&&load&&<button className={pill(false)} onClick={loadAll} disabled={loading}>{loading?'Loading…':'Load all matching results'}</button>}
+      {!complete&&total>GRAPH_LIMIT&&<span className="text-xs text-slate-400">Narrow to {GRAPH_LIMIT} results or fewer to load every match.</span>}
+      <button className={pill(!trend)} onClick={()=>setMode('scatter')}>Scatter</button>
+      {canTrend&&<button className={pill(trend)} onClick={()=>setMode('trend')}>Trend</button>}
+      <button className={pill(false)} onClick={download}>Export CSV</button>
+    </div>
+    {error&&<p role="alert" className="mt-2 text-sm text-rose-300">{error}</p>}
+    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+      {trend?<label className="text-xs font-medium text-slate-400">Entity<select className={selectClass} value={entity[0]} onChange={e=>setEntityChoice(e.target.value)}>{entities.map(([id,name])=><option key={id} value={id}>{name} ({id})</option>)}</select></label>:<label className="text-xs font-medium text-slate-400">X axis<select className={selectClass} value={x.key} onChange={e=>setXChoice(e.target.value)}>{available.map(d=><option key={d.key} value={d.key}>{d.label}</option>)}</select></label>}
+      <label className="text-xs font-medium text-slate-400">Y axis<select className={selectClass} value={y.key} onChange={e=>setYChoice(e.target.value)}>{available.map(d=><option key={d.key} value={d.key}>{d.label}</option>)}</select></label>
+    </div>
+    {points.length?<><svg viewBox="0 0 550 280" className="mt-3 w-full max-w-3xl" role="img" aria-label={y.label+' versus '+(trend?'time':x.label)+' for '+points.length+' matching results'}>
+      {[0,.25,.5,.75,1].map(f=><g key={f}><line x1={64} x2={520} y1={232-f*192} y2={232-f*192} stroke="#334155" strokeDasharray="3 4"/><text x={58} y={236-f*192} textAnchor="end" fontSize="10" fill="#94a3b8">{tick(ymin+f*(ymax-ymin))}</text><text x={64+f*456} y={253} textAnchor="middle" fontSize="10" fill="#94a3b8">{trend?timeTick(xmin+f*(xmax-xmin)):tick(xmin+f*(xmax-xmin))}</text></g>)}
+      <line x1="64" x2="520" y1="232" y2="232" stroke="#64748b"/><line x1="64" x2="64" y1="40" y2="232" stroke="#64748b"/>
+      {trend&&<path d={path} fill="none" stroke="#22d3ee" strokeWidth="1.5"/>}
+      {points.map((p,i)=><circle key={i} cx={sx(p.x)} cy={sy(p.y)} r="4.5" fill="#22d3ee" fillOpacity=".75" stroke="#0e7490"><title>{p.label}: {trend?'':x.label+' '+p.x+', '}{y.label} {p.y}</title></circle>)}
+      <text x="292" y="273" textAnchor="middle" fontSize="10" fill="#cbd5e1">{trend?'Date / season':x.label}</text><text x="64" y="20" fontSize="10" fill="#cbd5e1">{y.label}</text>
+    </svg><p className="text-xs text-slate-500">{points.length} plotted · {(trend?series.length:data.length)-points.length} missing</p></>:<p className="mt-4 text-sm text-slate-400">No matching rows have the selected values.</p>}
+  </details>
+}
