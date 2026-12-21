@@ -108,3 +108,23 @@ and browser interaction still need staging verification before deployment.
 - NBA on-court ratings/PER/BPM/VORP and NFL EPA/success rate remain deferred
   pending source, definition, and completeness validation. No ingestion or
   schema changes were made.
+
+## Final graph and verification pass
+
+Graph Results now supports scatter and chronological trend charts using the
+existing search result payload. Trend lines are grouped by stable IDs rather
+than player names. A null input breaks the line; filtered-out games or seasons
+are not represented. Users can load all matching rows (maximum 200) in one
+read-only request using the exact previously successful search payload. The
+chart verifies the returned total and row count, and retains explicit page
+scope for larger sets. CSV export contains numeric values and safely escaped
+labels. Career or grouped rows support scatter (not a time series).
+
+The read-only audit covers each registry entry across NBA, WNBA and NFL,
+separating eligible rows with complete components from rows with a defined
+nonzero denominator. A successful audit does not prove source accuracy;
+cross-check sample historical box scores before any production rollout.
+
+Tests run actual repository queries, validate graph transformation, and execute
+the coverage audit inside isolated PostgreSQL fixtures. No live database
+credentials are required. Browser/production validation remains a release gate.
