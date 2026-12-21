@@ -128,3 +128,13 @@ cross-check sample historical box scores before any production rollout.
 Tests run actual repository queries, validate graph transformation, and execute
 the coverage audit inside isolated PostgreSQL fixtures. No live database
 credentials are required. Browser/production validation remains a release gate.
+
+## Browser release checks
+
+Run `npx playwright install chromium` once, then `npm run test:browser`.
+The browser starts a local API against in-memory fixtures and never uses
+production credentials. The tests exercise actual search requests, advanced
+filters, chart axes, scatter/trend, CSV export, grouping, and loading all
+matching rows across pagination. The CI workflow runs these checks. Live
+historical field completeness and production-scale timing still require
+a read-only production audit.
