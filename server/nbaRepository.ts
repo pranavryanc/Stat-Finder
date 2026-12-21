@@ -1,3 +1,4 @@
+import { searchPageLimit } from './graphLimits.js'
 import { gameAdvancedSql, groupedGameRate, advancedDefinition } from './advancedStats.js'
 import { pool } from './db.js'
 import { coverageFor, NBA_PLAYER_COVERAGE, NBA_TEAM_COVERAGE, seasonLabel } from './nbaCoverage.js'
@@ -22,6 +23,7 @@ type SearchBody = {
   specificDate?: string
   playoffRound?: string
   conditions?: Condition[]
+  graphPage?: boolean
   limit?: number
   offset?: number
   sortBy?: string
@@ -143,7 +145,7 @@ export async function searchNba(body: SearchBody){
   const activeStats=(body.conditions??[]).filter(c=>c.operator!=='any').map(c=>c.statistic)
   const coverage=coverageFor(body.searchType,activeStats,Math.min(...dbYears),Math.max(...dbYears))
   const useCareerYear=isPlayer&&body.careerYearOperator!==undefined&&body.careerYearOperator!=='Any'&&careerYearNumber(body.careerYearValue)!==undefined
-  const {sql,values}=buildWhere(body,alias,statMap,true,coverage.startYear); const limit=Math.min(body.limit??100,500); const offset=Math.max(body.offset??0,0)
+  const {sql,values}=buildWhere(body,alias,statMap,true,coverage.startYear); const limit=searchPageLimit(body.limit, 100, 500, body.graphPage); const offset=Math.max(body.offset??0,0)
   const from=isPlayer ? `nba_player_games p JOIN nba_games g ON g.game_id=p.game_id${useCareerYear?' JOIN career_seasons cy ON cy.player_id=p.player_id AND cy.season=g.season':''}` : `nba_team_games t JOIN nba_games g ON g.game_id=t.game_id JOIN nba_team_games opp ON opp.game_id=t.game_id AND opp.team_id<>t.team_id`
   const entity=isPlayer?'p.player_name':'t.team'; const team=`${alias}.team`; const opponent=`${alias}.opponent`; const json=isPlayer?playerJson:teamJson
   const queryPrefix=useCareerYear?`WITH ${nbaCareerSeasonCte} `:''
@@ -168,12 +170,12 @@ export async function searchNba(body: SearchBody){
       : requestedSort === 'matchingGames' ? 'count(*)'
       : groupedRate(groupedStats.includes(requestedSort) ? requestedSort : groupedStats[0])
     const sortDirection = body.sortDirection === 'asc' ? 'ASC' : 'DESC'
-    const limit = Math.min(body.limit ?? 100, 500)
+    const limit = searchPageLimit(body.limit, 100, 500, body.graphPage)
     const offset = Math.max(body.offset ?? 0, 0)
     const groupQueryPrefix = queryPrefix
       ? `${queryPrefix}, eligible AS (SELECT p.player_id,count(*)::int AS total_games FROM ${from} ${base.sql} GROUP BY p.player_id) `
       : `WITH eligible AS (SELECT p.player_id,count(*)::int AS total_games FROM ${from} ${base.sql} GROUP BY p.player_id) `
-    const rows = await pool.query(`${groupQueryPrefix}SELECT p.player_id::text AS player_id, p.player_name AS player_name, count(*)::int AS games, max(eligible.total_games)::int AS total_games, jsonb_strip_nulls(jsonb_build_object(${totalsJson})) AS stats FROM ${from} JOIN eligible ON eligible.player_id=p.player_id ${sql} GROUP BY p.player_id,p.player_name ORDER BY ${sortExpression} ${sortDirection} NULLS LAST,p.player_name ASC LIMIT $${values.length+1} OFFSET $${values.length+2}`,[...values,limit,offset])
+    const rows = await pool.query(`${groupQueryPrefix}SELECT p.player_id::text AS player_id, p.player_name AS player_name, count(*)::int AS games, max(eligible.total_games)::int AS total_games, jsonb_strip_nulls(jsonb_build_object(${totalsJson})) AS stats FROM ${from} JOIN eligible ON eligible.player_id=p.player_id ${sql} GROUP BY p.player_id,p.player_name ORDER BY ${sortExpression} ${sortDirection} NULLS LAST,p.player_name ASC,p.player_id ASC LIMIT $${values.length+1} OFFSET $${values.length+2}`,[...values,limit,offset])
     const playerTotals = rows.rows.map(row => ({playerId:String(row.player_id),playerName:row.player_name,games:Number(row.games),totalGames:Number(row.total_games),stats:row.stats as Record<string,number>}))
     return {total:Number(totalResult.rows[0]?.count ?? 0),records:[],closest:[],coverage,playerTotals,matchingPerformances:Number(performanceResult.rows[0]?.count ?? 0)}
   }
@@ -181,7 +183,7 @@ export async function searchNba(body: SearchBody){
   const sortColumns:Record<string,string>={date:'g.game_date',entity:entity,team:team,opponent:opponent,season:'g.season',result:`CASE WHEN ${alias}.team = g.home_team THEN g.home_score-g.away_score ELSE g.away_score-g.home_score END`,...statMap}
   const sortColumn=sortColumns[body.sortBy??'date']??'g.game_date'
   const sortDirection=body.sortDirection==='asc'?'ASC':'DESC'
-  const rows=await pool.query(`${queryPrefix}SELECT ${alias}.game_id, ${entity} AS entity_name, ${isPlayer?'p.player_id::text':'t.team'} AS entity_id, ${team} AS team, ${opponent} AS opponent, g.game_date, g.season, g.season_type, g.home_team, g.away_team, g.home_score, g.away_score, ${json} AS stats${useCareerYear?', cy.career_year AS career_year':''} FROM ${from} ${sql} ORDER BY ${sortColumn} ${sortDirection} NULLS LAST, g.game_date DESC, ${entity} ASC LIMIT $${values.length+1} OFFSET $${values.length+2}`,[...values,limit,offset])
+  const rows=await pool.query(`${queryPrefix}SELECT ${alias}.game_id, ${entity} AS entity_name, ${isPlayer?'p.player_id::text':'t.team'} AS entity_id, ${team} AS team, ${opponent} AS opponent, g.game_date, g.season, g.season_type, g.home_team, g.away_team, g.home_score, g.away_score, ${json} AS stats${useCareerYear?', cy.career_year AS career_year':''} FROM ${from} ${sql} ORDER BY ${sortColumn} ${sortDirection} NULLS LAST, g.game_date DESC, ${entity} ASC,g.game_id ASC,${alias}.${isPlayer?'player_id':'team_id'} ASC LIMIT $${values.length+1} OFFSET $${values.length+2}`,[...values,limit,offset])
   const total=count.rows[0]?.count??0
   const records=rows.rows.map(r=>toRecord(r,body.searchType))
   let closest:any[]=[]

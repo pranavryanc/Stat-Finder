@@ -1,3 +1,4 @@
+import { searchPageLimit } from './graphLimits.js'
 import { gameAdvancedSql, groupedGameRate, advancedDefinition, valueColumn } from './advancedStats.js'
 import { pool } from './db.js'
 
@@ -27,6 +28,7 @@ type Body = {
   specificDate?: string
   periodFilter?: string
   conditions?: Condition[]
+  graphPage?: boolean
   limit?: number
   offset?: number
   sortBy?: string
@@ -859,13 +861,13 @@ export async function searchNfl(body: Body) {
       : requestedSort === 'matchingGames' ? 'count(*)'
       : groupedRate(groupedStats.includes(requestedSort)?requestedSort:groupedStats[0])
     const sortDirection = body.sortDirection === 'asc' ? 'ASC' : 'DESC'
-    const limit = Math.min(body.limit ?? 50, 200)
+    const limit = searchPageLimit(body.limit, 50, 200, body.graphPage)
     const offset = Math.max(body.offset ?? 0, 0)
     const groupQueryPrefix = queryPrefix
       ? `${queryPrefix}, eligible AS (SELECT p.player_id,count(*)::int AS total_games FROM ${table} ${base.sql} GROUP BY p.player_id) `
       : `WITH eligible AS (SELECT p.player_id,count(*)::int AS total_games FROM ${table} ${base.sql} GROUP BY p.player_id) `
     const rows = await pool.query(
-      `${groupQueryPrefix}SELECT p.player_id::text AS player_id, p.player_name AS player_name, count(*)::int AS games, max(eligible.total_games)::int AS total_games, jsonb_strip_nulls(jsonb_build_object(${totalsJson})) AS stats FROM ${table} JOIN eligible ON eligible.player_id=p.player_id ${w.sql} GROUP BY p.player_id,p.player_name ORDER BY ${sortExpression} ${sortDirection} NULLS LAST,p.player_name ASC LIMIT $${w.values.length + 1} OFFSET $${w.values.length + 2}`,
+      `${groupQueryPrefix}SELECT p.player_id::text AS player_id, p.player_name AS player_name, count(*)::int AS games, max(eligible.total_games)::int AS total_games, jsonb_strip_nulls(jsonb_build_object(${totalsJson})) AS stats FROM ${table} JOIN eligible ON eligible.player_id=p.player_id ${w.sql} GROUP BY p.player_id,p.player_name ORDER BY ${sortExpression} ${sortDirection} NULLS LAST,p.player_name ASC,p.player_id ASC LIMIT $${w.values.length + 1} OFFSET $${w.values.length + 2}`,
       [...w.values, limit, offset],
     )
     const playerTotals = rows.rows.map(row => ({playerId:String(row.player_id),playerName:row.player_name,games:Number(row.games),totalGames:Number(row.total_games),stats:row.stats as Record<string,number>}))
@@ -925,10 +927,7 @@ export async function searchNfl(body: Body) {
       ? 'ASC'
       : 'DESC'
 
-  const limit = Math.min(
-    body.limit ?? 50,
-    200,
-  )
+  const limit = searchPageLimit(body.limit, 50, 200, body.graphPage)
 
   const offset = Math.max(
     body.offset ?? 0,
@@ -956,7 +955,7 @@ export async function searchNfl(body: Body) {
      ${w.sql}
      ORDER BY
        ${sort} ${dir} NULLS LAST,
-       g.game_date DESC
+       g.game_date DESC, g.game_id ASC, ${prefix}.${prefix==='p'?'player_id':'team'} ASC
      LIMIT $${w.values.length + 1}
      OFFSET $${w.values.length + 2}`,
     [

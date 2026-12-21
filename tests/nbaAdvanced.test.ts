@@ -159,3 +159,31 @@ test('all-league read-only coverage audit executes against isolated schema fixtu
   const check=await db.query('SELECT count(*)::int AS count FROM nba_games')
   assert.equal(check.rows[0].count,4)
 })
+
+test('graph paging loads every record, rejects partial/duplicate data and preserves normal limits',async()=>{
+  const {loadGraphRows,graphDomain,GRAPH_PAGE_SIZE}=await import('../src/lib/graphData')
+  const {searchPageLimit,GRAPH_MAX_ROWS}=await import('../server/graphLimits')
+  const r=await search({searchType:'Player',player:'A',conditions:[ts]})
+  const base=r.records[0]
+  const total=GRAPH_PAGE_SIZE+405
+  const offsets:number[]=[]
+  const progress:number[]=[]
+  const signal=new AbortController().signal
+  const rows=await loadGraphRows(total,false,async(limit,offset)=>{
+    offsets.push(offset)
+    return {total,records:Array.from({length:limit},(_,i)=>({...base,gameId:String(offset+i)}))}
+  },signal,n=>progress.push(n))
+  assert.equal(rows.length,total)
+  assert.equal(new Set(rows.map(r=>r.identity)).size,total)
+  assert.deepEqual(offsets,[0,GRAPH_PAGE_SIZE])
+  assert.deepEqual(progress,[GRAPH_PAGE_SIZE,total])
+  await assert.rejects(loadGraphRows(2,false,async()=>({total:2,records:[base,base]}),signal,()=>{}),/changed/)
+  await assert.rejects(loadGraphRows(2,false,async()=>({total:3,records:[base]}),signal,()=>{}),/changed/)
+  await assert.rejects(loadGraphRows(GRAPH_MAX_ROWS+1,false,async()=>{throw new Error('should not request')},signal,()=>{}),/Narrow/)
+  const controller=new AbortController();controller.abort()
+  await assert.rejects(loadGraphRows(2,false,async()=>{throw new Error('should not request')},controller.signal,()=>{}),{name:'AbortError'})
+  assert.equal(searchPageLimit(100000,50,200,false),200)
+  assert.equal(searchPageLimit(100000,50,200,true),GRAPH_PAGE_SIZE)
+  assert.equal(searchPageLimit(-10,50,200,true),1)
+  assert.deepEqual(graphDomain(Array.from({length:150000},(_,i)=>i)),[-8999.94,158998.94])
+})
