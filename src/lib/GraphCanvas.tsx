@@ -1,11 +1,11 @@
 import { useEffect, useRef } from 'react'
-import { groupGraphPoints, type GraphRow } from './graphData'
+import { groupGraphPoints, type GraphRow, type GraphAxis } from './graphData'
 
 type Props = {
   groups: ReturnType<typeof groupGraphPoints>
   selected: string|null
   select: (key:string)=>void
-  xmin:number; xmax:number; ymin:number; ymax:number
+  xAxis:GraphAxis; yAxis:GraphAxis
   xLabel:string; yLabel:string
   timeAxis:boolean; dateAxis:boolean
   series:{time:number; value:number|null; row:GraphRow}[]
@@ -13,7 +13,8 @@ type Props = {
 
 // Canvas draws every distinct coordinate without allocating thousands of DOM nodes.
 // A larger dot denotes exact overlap; every group retains all its original rows.
-export function GraphCanvas({groups,selected,select,xmin,xmax,ymin,ymax,xLabel,yLabel,timeAxis,dateAxis,series}:Props){
+export function GraphCanvas({groups,selected,select,xAxis,yAxis,xLabel,yLabel,timeAxis,dateAxis,series}:Props){
+  const {min:xmin,max:xmax}=xAxis,{min:ymin,max:ymax}=yAxis
   const ref=useRef<HTMLCanvasElement>(null)
   const sx=(v:number)=>64+(v-xmin)/(xmax-xmin)*456
   const sy=(v:number)=>232-(v-ymin)/(ymax-ymin)*192
@@ -24,15 +25,12 @@ export function GraphCanvas({groups,selected,select,xmin,xmax,ymin,ymax,xLabel,y
     ctx.setTransform(2,0,0,2,0,0)
     ctx.clearRect(0,0,550,280)
     ctx.font='10px sans-serif'
-    const tick=(v:number)=>Number(v.toPrecision(4)).toLocaleString()
-    for(const f of [0,.25,.5,.75,1]){
-      const y=232-f*192
+    for(const tick of yAxis.ticks){
+      const y=sy(tick.value)
       ctx.strokeStyle='#334155';ctx.setLineDash([3,4]);ctx.beginPath();ctx.moveTo(64,y);ctx.lineTo(520,y);ctx.stroke()
-      ctx.setLineDash([]);ctx.fillStyle='#94a3b8';ctx.textAlign='right';ctx.fillText(tick(ymin+f*(ymax-ymin)),58,y+4)
-      const value=xmin+f*(xmax-xmin)
-      const label=timeAxis?(dateAxis?new Date(value).toISOString().slice(0,10):String(Math.round(value))):tick(value)
-      ctx.textAlign='center';ctx.fillText(label,64+f*456,253)
+      ctx.setLineDash([]);ctx.fillStyle='#94a3b8';ctx.textAlign='right';ctx.fillText(tick.label,58,y+4)
     }
+    for(const tick of xAxis.ticks){ctx.textAlign='center';ctx.fillStyle='#94a3b8';ctx.fillText(tick.label,sx(tick.value),253)}
     ctx.strokeStyle='#64748b';ctx.beginPath();ctx.moveTo(64,40);ctx.lineTo(64,232);ctx.lineTo(520,232);ctx.stroke()
     if(timeAxis){
       ctx.strokeStyle='#22d3ee';ctx.lineWidth=1.5;ctx.beginPath()
@@ -48,7 +46,7 @@ export function GraphCanvas({groups,selected,select,xmin,xmax,ymin,ymax,xLabel,y
     const active=groups.find(p=>p.key===selected);if(active)draw(active,true)
     ctx.globalAlpha=1;ctx.fillStyle='#cbd5e1';ctx.textAlign='left';ctx.fillText(yLabel,64,20)
     ctx.textAlign='center';ctx.fillText(xLabel,292,273)
-  },[groups,selected,xmin,xmax,ymin,ymax,xLabel,yLabel,timeAxis,dateAxis,series])
+  },[groups,selected,xAxis,yAxis,xLabel,yLabel,timeAxis,dateAxis,series])
   return <canvas ref={ref} width={1100} height={560}
     className="mt-1 block h-auto w-full max-w-3xl cursor-crosshair rounded focus-visible:outline focus-visible:outline-cyan-300"
     tabIndex={0} role="group" aria-label={yLabel+' versus '+xLabel+' interactive plot. Use arrow keys to select points.'}

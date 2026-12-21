@@ -34,7 +34,8 @@
     "deploymentEnabled": {
       "feature/advanced-stat-registry": false,
       "feature/clickable-graph-points": false,
-      "feature/full-result-graphs": false
+      "feature/full-result-graphs": false,
+      "feature/advanced-metrics-and-graph-refinement": false
     }
   }
 }

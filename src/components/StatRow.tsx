@@ -6,7 +6,7 @@ const operatorOptions: {value: Operator; label: string}[] = [
 
 export function StatRow({ definition, condition, onChange }: { definition: StatDefinition; condition: StatCondition; onChange: (next: StatCondition) => void }) {
   const disabled = condition.operator === 'any'
-  const allowsNegative = /plusMinus|fantasy|rushingYards|receivingYards|passingYards|adjustedPassingYards|teamRushingYards/i.test(definition.key)
+  const allowsNegative = /plusMinus|fantasy|rushingYards|receivingYards|passingYards|adjustedPassingYards|teamRushingYards|gameScore|estimatedNetRating|scrimmageYards/i.test(definition.key)
   const minimum = allowsNegative ? undefined : 0
   const numericValue = (raw: string) => {
     if (raw === '') return undefined

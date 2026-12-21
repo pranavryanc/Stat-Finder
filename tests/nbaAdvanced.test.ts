@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { seedNba, seedWnba, seedNfl } from './fixtures'
 import { PGlite } from '@electric-sql/pglite'
-import { advancedDefinitions, advancedStats } from '../server/advancedStats'
+import { advancedDefinitions, advancedStats, advancedCoverageAuditSql } from '../server/advancedStats'
 import { coverageFor } from '../server/nbaCoverage'
 
 const db = new PGlite()
@@ -24,9 +24,9 @@ after(async () => { await pool?.end(); await db.close() })
 const approx = (actual: number, expected: number, tolerance = 0.001) => assert.ok(Math.abs(actual-expected)<tolerance, `${actual} != ${expected}`)
 const ts = {statistic:'trueShootingPct',operator:'gte' as const,value:0.4}
 test('registry is distinct by league/entity and coverage uses required fields', () => {
-  assert.equal(new Set(advancedStats.filter(s=>s.sport==='NBA').map(s=>s.key)).size,12)
-  assert.equal(advancedDefinitions('NBA','Team').length,6)
-  assert.equal(advancedDefinitions('WNBA','Player').length,12)
+  assert.equal(new Set(advancedStats.filter(s=>s.sport==='NBA').map(s=>s.key)).size,21)
+  assert.equal(advancedDefinitions('NBA','Team').length,14)
+  assert.equal(advancedDefinitions('WNBA','Player').length,16)
   assert.equal(coverageFor('Player',['effectiveFieldGoalPct'],1946,2026).startYear,1979)
   assert.equal(coverageFor('Team',['turnoverPct'],1946,2026).startYear,1985)
 })
@@ -42,6 +42,8 @@ test('game filters, descending sort, formulas and zero/missing input', async () 
   approx(a.stats.turnoverPct,1/6)
   approx(a.stats.pointsPer36,18)
   approx(a.stats.reboundsPer36,9)
+  approx(a.stats.gameScore,12.7)
+  approx(a.stats.twoPointPct,1)
   const missing = await search({searchType:'Player',player:'B'})
   assert.ok(missing.records.every(x=>x.stats.trueShootingPct===undefined))
   const historic=await search({searchType:'Player',player:'Historical'})
@@ -52,6 +54,8 @@ test('season, career, and grouped searches use weighted components', async () =>
   const s=await aggregate({scope:'Season',searchType:'Player',player:'A',seasonOperator:'Exactly',seasonValue:'2023-24',conditions:[ts]})
   approx(s.records[0].stats.trueShootingPct,30/50)
   approx(s.records[0].stats.assistTurnoverRatio,10/4)
+  approx(s.records[0].stats.twoPointPct,.5)
+  approx(s.records[0].stats.gameScore,(12.7+13.2)/2)
   const c=await aggregate({scope:'Career',searchType:'Player',player:'A',conditions:[ts]})
   approx(c.records[0].stats.trueShootingPct,38/58)
   approx(c.records[0].stats.assistTurnoverRatio,12/4)
@@ -66,6 +70,8 @@ test('team search works across scopes and pre-coverage games do not enter rates'
   const g=await search({searchType:'Team',team:'AAA',conditions:[ts]})
   assert.equal(g.total,3)
   approx(g.records[0].stats.trueShootingPct,100/177.6)
+  approx(g.records[0].stats.estimatedPossessionsPerGame,91.3)
+  approx(g.records[0].stats.estimatedNetRating,1000/91.3)
   const s=await aggregate({scope:'Season',searchType:'Team',team:'AAA',conditions:[ts]})
   assert.equal(s.total,2)
   const c=await aggregate({scope:'Career',searchType:'Team',team:'AAA',conditions:[ts]})
@@ -115,6 +121,8 @@ test('NFL player and team advanced metrics across scopes and grouped searches',a
   const c=await searchNflAggregate({searchType:'Player',scope:'Career',player:'QB',conditions:[ypa]})
   approx(c.records[0].stats.passingYardsPerAttempt,7)
   approx(c.records[0].stats.adjustedPassingYardsPerAttempt,250/40)
+  approx(c.records[0].stats.sackRate,5/45)
+  approx(c.records[0].stats.passingYardsPerCompletion,14)
   const gg=await searchNfl({searchType:'Player',player:'QB',conditions:[ypa],groupByPlayer:true})
   approx(gg.playerTotals![0].stats.passingYardsPerAttempt,7)
   const gs=await searchNflAggregate({searchType:'Player',scope:'Season',player:'QB',conditions:[ypa],groupByPlayer:true})
@@ -131,6 +139,8 @@ test('NFL player and team advanced metrics across scopes and grouped searches',a
   const wr=await searchNflAggregate({searchType:'Player',scope:'Career',player:'WR',conditions:[{statistic:'catchRate',operator:'gte',value:.5}]})
   approx(wr.records[0].stats.catchRate,10/15)
   approx(wr.records[0].stats.receivingYardsPerTarget,130/15)
+  approx(wr.records[0].stats.scrimmageYardsPerTouch,145/13)
+  approx(wr.records[0].stats.receivingTouchdownRate,2/15)
 })
 
 test('graph rows use stable identities, preserve missing values, chronology, and safe CSV',async()=>{
@@ -155,6 +165,7 @@ test('graph rows use stable identities, preserve missing values, chronology, and
 
 test('all-league read-only coverage audit executes against isolated schema fixtures',async()=>{
   const sql=await readFile(new URL('../docs/advanced-coverage-audit.sql',import.meta.url),'utf8')
+  assert.equal(sql,advancedCoverageAuditSql())
   await db.exec(sql)
   const check=await db.query('SELECT count(*)::int AS count FROM nba_games')
   assert.equal(check.rows[0].count,4)
@@ -186,4 +197,22 @@ test('graph paging loads every record, rejects partial/duplicate data and preser
   assert.equal(searchPageLimit(100000,50,200,true),GRAPH_PAGE_SIZE)
   assert.equal(searchPageLimit(-10,50,200,true),1)
   assert.deepEqual(graphDomain(Array.from({length:150000},(_,i)=>i)),[-8999.94,158998.94])
+})
+
+test('rounded graph ticks contain every point and point details retain sort values',async()=>{
+  const {niceGraphAxis,graphDetailValue}=await import('../src/lib/graphData')
+  const axis=niceGraphAxis([42,77])
+  assert.ok(axis.min<=42&&axis.max>=77)
+  assert.deepEqual(axis.ticks.map(t=>t.value),[30,40,50,60,70,80])
+  const fraction=niceGraphAxis([.41,.73])
+  assert.ok(fraction.ticks.every(t=>t.label.length<8))
+  const year=niceGraphAxis([1997,2026],'year')
+  assert.ok(year.ticks.every(t=>Number.isInteger(t.value)))
+  const date=niceGraphAxis([Date.UTC(1997,0,1),Date.UTC(2026,11,1)],'date')
+  assert.ok(date.min<=Date.UTC(1997,0,1)&&date.max>=Date.UTC(2026,11,1))
+  const row={label:'A',entityName:'A',stats:{points:10,assists:4},counts:{matchingGames:3,percentGames:75}}
+  assert.equal(graphDetailValue(row,'assists'),4)
+  assert.equal(graphDetailValue(row,'matchingGames'),3)
+  assert.equal(graphDetailValue(row,'percentGames'),75)
+  assert.equal(graphDetailValue(row,'blocks'),undefined)
 })
