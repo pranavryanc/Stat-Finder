@@ -6,7 +6,7 @@ export type GraphLoad = (signal:AbortSignal,progress:(loaded:number)=>void)=>Pro
 type GraphResponse = {total:number; records:GameRecord[]; playerTotals?:PlayerAggregate[]}
 export type GraphRow = {
   label:string; identity?:string; entityId?:string; entityName:string; time?:number; timeLabel?:string
-  team?:string; opponent?:string; date?:string; season?:string; result?:string; counts?:Record<string,number|undefined>; stats:Record<string,number>
+  team?:string; opponent?:string; date?:string; season?:string; result?:string; counts?:Record<string,number|undefined>; statSources?:GameRecord['statSources']; stats:Record<string,number>
 }
 export type GraphPoint = {x:number; y:number; row:GraphRow}
 // Several players/games can have the same coordinates. Keep every underlying
@@ -28,7 +28,7 @@ export function toGraphRows(records:GameRecord[], groups?:PlayerAggregate[]):Gra
     const date = /^\d{4}-\d{2}-\d{2}$/.test(r.date)?Date.parse(r.date+'T00:00:00Z'):NaN
     const year = /^\d{4}(?:-\d{2})?$/.test(r.season)?Number(r.season.slice(0,4)):NaN
     const time = isSeason?year:(!r.scope||r.scope==='Game')?date:NaN
-    return {identity:r.gameId ? JSON.stringify([r.gameId,r.entityId??r.entityName]) : r.id,label:r.entityName+' · '+(r.date||r.season),entityId:r.entityId,entityName:r.entityName,time:Number.isFinite(time)?time:undefined,timeLabel:r.date||r.season,team:r.team,opponent:r.opponent,date:r.date,season:r.season,result:r.result,stats:r.stats}
+    return {identity:r.gameId ? JSON.stringify([r.gameId,r.entityId??r.entityName]) : r.id,label:r.entityName+' · '+(r.date||r.season),entityId:r.entityId,entityName:r.entityName,time:Number.isFinite(time)?time:undefined,timeLabel:r.date||r.season,team:r.team,opponent:r.opponent,date:r.date,season:r.season,result:r.result,statSources:r.statSources,stats:r.stats}
   })
 }
 export const finiteStat=(value:unknown):value is number=>typeof value==='number'&&Number.isFinite(value)
