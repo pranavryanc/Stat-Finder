@@ -1,6 +1,7 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { seedNba, seedWnba, seedNfl } from './fixtures'
 import { PGlite } from '@electric-sql/pglite'
 import { advancedDefinitions, advancedStats } from '../server/advancedStats'
 import { coverageFor } from '../server/nbaCoverage'
@@ -17,26 +18,7 @@ before(async () => {
   pool.query = (async (sql: string, values?: unknown[]) => db.query(sql, values)) as typeof pool.query
   search = (await import('../server/nbaRepository')).searchNba
   aggregate = (await import('../server/nbaAggregateRepository')).searchNbaAggregate
-  await db.exec(await readFile(new URL('../db/schema.sql', import.meta.url), 'utf8'))
-  await db.exec(`
-    INSERT INTO nba_games (game_id,season,game_date,season_type,home_team_id,home_team,away_team_id,away_team,home_score,away_score)
-    VALUES ('g1','2023-24','2023-11-01','Regular Season',1,'AAA',2,'BBB',100,90),
-      ('g2','2023-24','2023-11-02','Regular Season',1,'AAA',2,'BBB',100,90),
-      ('g3','2024-25','2024-11-01','Regular Season',1,'AAA',2,'BBB',100,90),
-      ('old','1970-71','1970-11-01','Regular Season',1,'AAA',2,'BBB',100,90);
-    INSERT INTO nba_player_games (game_id,player_id,player_name,team_id,team,opponent_id,opponent,played,minutes,points,rebounds,assists,fg_made,fg_attempted,three_made,three_attempted,ft_attempted,turnovers)
-    VALUES ('g1',1,'A',1,'AAA',2,'BBB',true,20,10,5,4,4,5,2,3,0,1),
-      ('g2',1,'A',1,'AAA',2,'BBB',true,30,20,5,6,8,20,4,10,0,3),
-      ('g3',1,'A',1,'AAA',2,'BBB',true,10,8,2,2,4,4,0,0,0,0),
-      ('g1',2,'B',1,'AAA',2,'BBB',true,10,0,1,2,0,0,0,0,0,0),
-      ('g2',2,'B',1,'AAA',2,'BBB',true,10,2,1,2,1,2,0,1,NULL,1),
-      ('g1',3,'DNP',1,'AAA',2,'BBB',false,0,0,0,0,0,0,0,0,0,0),
-      ('old',4,'Historical',1,'AAA',2,'BBB',true,20,12,3,3,6,10,0,0,0,0);
-    INSERT INTO nba_team_games (game_id,team_id,team,opponent_id,opponent,points,fg_made,fg_attempted,three_made,three_attempted,ft_attempted,assists,turnovers)
-    SELECT game_id,1,'AAA',2,'BBB',100,40,80,10,30,20,20,10 FROM nba_games;
-    INSERT INTO nba_team_games (game_id,team_id,team,opponent_id,opponent,points,fg_made,fg_attempted,three_made,three_attempted,ft_attempted,assists,turnovers)
-    SELECT game_id,2,'BBB',1,'AAA',90,35,80,5,25,20,15,15 FROM nba_games;
-  `)
+  await seedNba(db)
 })
 after(async () => { await pool?.end(); await db.close() })
 const approx = (actual: number, expected: number, tolerance = 0.001) => assert.ok(Math.abs(actual-expected)<tolerance, `${actual} != ${expected}`)
@@ -100,12 +82,7 @@ test('traditional searches, closest matches and participation filtering still wo
 })
 
 test('WNBA game, season, career, team and grouped metrics', async()=>{
-  await db.exec((await readFile(new URL('../db/schema.sql',import.meta.url),'utf8')).replaceAll('nba_','wnba_'))
-  await db.exec(`
-    INSERT INTO wnba_games SELECT game_id,substring(season,1,4),game_date,season_type,home_team_id,home_team,away_team_id,away_team,home_score,away_score,source FROM nba_games WHERE game_id<>'old';
-    INSERT INTO wnba_player_games SELECT * FROM nba_player_games WHERE game_id<>'old';
-    INSERT INTO wnba_team_games SELECT * FROM nba_team_games WHERE game_id<>'old';
-  `)
+  await seedWnba(db)
   const {searchWnba}=await import('../server/wnbaRepository')
   const {searchWnbaAggregate}=await import('../server/wnbaAggregateRepository')
   const g=await searchWnba({searchType:'Player',player:'A',conditions:[ts]})
@@ -127,23 +104,7 @@ test('WNBA game, season, career, team and grouped metrics', async()=>{
 })
 
 test('NFL player and team advanced metrics across scopes and grouped searches',async()=>{
-  await db.exec(await readFile(new URL('../db/003_nfl.sql',import.meta.url),'utf8'))
-  await db.exec(await readFile(new URL('../db/005_nfl_kicking_completeness.sql',import.meta.url),'utf8'))
-  await db.exec(`
-    INSERT INTO nfl_games(game_id,season,game_date,season_type,home_team,away_team,home_score,away_score)
-    VALUES ('n1',2023,'2023-09-01','Regular Season','KC','BUF',30,20),
-      ('n2',2024,'2024-09-01','Regular Season','KC','BUF',30,20),
-      ('old',1998,'1998-09-01','Regular Season','KC','BUF',30,20);
-    INSERT INTO nfl_player_games(game_id,player_id,player_name,team,opponent,passing_attempts,passing_yards,passing_touchdowns,passing_interceptions,targets,receptions,receiving_yards)
-    VALUES ('n1','q','QB','KC','BUF',10,100,2,0,0,0,0),
-      ('n2','q','QB','KC','BUF',30,180,1,2,0,0,0),
-      ('old','q','QB','KC','BUF',20,200,1,0,0,0,0),
-      ('n1','r','WR','KC','BUF',0,0,0,0,10,6,90),
-      ('n2','r','WR','KC','BUF',0,0,0,0,5,4,40),
-      ('n1','m','Missing','KC','BUF',10,100,1,NULL,NULL,NULL,NULL);
-    INSERT INTO nfl_team_games(game_id,team,opponent,points,points_allowed,passing_attempts,passing_yards,passing_touchdowns,interceptions_thrown,rushing_attempts,rushing_yards)
-    SELECT game_id,'KC','BUF',30,20,20,160,2,1,25,100 FROM nfl_games;
-  `)
+  await seedNfl(db)
   const {searchNfl}=await import('../server/nflRepository')
   const {searchNflAggregate}=await import('../server/nflAggregateRepository')
   const ypa={statistic:'passingYardsPerAttempt',operator:'gte' as const,value:5}
