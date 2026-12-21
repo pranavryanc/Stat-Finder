@@ -160,11 +160,11 @@ export default function App() {
             : nflAggregateStatDefinitions.Season?.Team) ?? [])
         : (nflAggregateStatDefinitions[searchScope]?.[searchType] ?? [])
   const rawDefs = useMemo(() => {
-    if (sport === 'NBA') return [...baseRawDefs, ...advancedDefinitions(sport, searchType)]
-    if (sport !== 'NFL' || searchType !== 'Player') return baseRawDefs
+    const withAdvanced = [...baseRawDefs, ...advancedDefinitions(sport, searchType)]
+    if (sport !== 'NFL' || searchType !== 'Player') return withAdvanced
     const totalKey = nflFantasyKey(nflReceptionScoring, nflPassingTdPoints)
     const perGameKey = nflFantasyKey(nflReceptionScoring, nflPassingTdPoints, true)
-    return baseRawDefs
+    return withAdvanced
       .filter(def => !def.key.startsWith('fantasyPoints') || def.key === totalKey || def.key === perGameKey)
       .map(def => def.key === totalKey ? {...def,label:'Fantasy Points'} : def.key === perGameKey ? {...def,label:'Fantasy Points Per Game'} : def)
   }, [baseRawDefs, sport, searchType, nflReceptionScoring, nflPassingTdPoints])
@@ -788,6 +788,7 @@ export default function App() {
               {searchScope === 'Game' && <div className="rounded-xl bg-black/20 px-3 py-2 text-sm"><span className="text-slate-400">Opponent</span><span className="float-right ml-3 max-w-[58%] break-words text-right font-bold text-cyan-300">{opponentFilter.replaceAll('\|\|', ', ')}</span></div>}
               {searchType === 'Player' && <div className="rounded-xl bg-black/20 px-3 py-2 text-sm"><span className="text-slate-400">Position</span><span className="float-right ml-3 max-w-[58%] break-words text-right font-bold text-cyan-300">{positionFilter.replaceAll('\|\|', ', ')}</span></div>}
               {searchScope === 'Game' && <div className="rounded-xl bg-black/20 px-3 py-2 text-sm"><span className="text-slate-400">Result</span><span className="float-right ml-3 max-w-[58%] break-words text-right font-bold text-cyan-300">{resultFilter === 'Any' ? 'Any' : resultFilter === 'W' ? 'Win' : resultFilter === 'L' ? 'Loss' : 'Draw'}</span></div>}
+              {sport === 'NFL' && activeConditions.some(c=>advancedDefinitions('NFL',searchType).some(d=>d.key===c.statistic)) && <div className="rounded-xl border border-cyan-400/15 bg-cyan-400/[.05] px-3 py-3 text-xs leading-5 text-slate-400">Advanced NFL rates use 1999 onward, when the required inputs are available. Earlier records remain available for traditional statistics.</div>}
               {sport !== 'NFL' && nbaCoverage && <div className="rounded-xl border border-cyan-400/15 bg-cyan-400/[.05] px-3 py-3 text-xs leading-5 text-slate-400"><div className="font-bold text-cyan-300">Effective historical coverage: {nbaCoverage.startSeason} – {nbaCoverage.endSeason}</div><div className="mt-1">{nbaCoverage.message}</div></div>}
             </div>
             <div className="mt-4 space-y-2">{activeConditions.length ? activeConditions.map(c => { const def = defs.find(d => d.key === c.statistic); const op = { gte: '≥', eq: '=', lte: '≤', between: 'between', any: '' }[c.operator]; return <div key={c.statistic} className="rounded-xl bg-black/20 px-3 py-2 text-sm"><span className="text-slate-400">{def?.label}</span><span className="float-right ml-3 max-w-[58%] break-words text-right font-bold text-cyan-300">{op} {c.value}{c.operator === 'between' ? ` – ${c.secondValue ?? '?'}` : ''}</span></div> }) : <div className="rounded-xl border border-dashed border-white/10 px-3 py-5 text-center text-sm text-slate-500">No active stat filters yet. You can search now to browse all performances, then narrow the results with any filter.</div>}</div>
@@ -807,6 +808,7 @@ export default function App() {
               </div>
             </div>
             <ActiveFilters conditions={activeConditions} defs={defs} gameStage={gameStage} seasonOperator={seasonOperator} seasonValue={seasonValue} seasonSecondValue={seasonSecondValue} careerYearOperator={searchType==='Player'?careerYearOperator:'Any'} careerYearValue={careerYearValue} careerYearSecondValue={careerYearSecondValue} dayOfWeek={dayOfWeekFilter} month={monthFilter} specificDate={specificDateFilter} playoffRound={(sport==='NBA'||sport==='WNBA')?playoffRoundFilter:'Any'} periodFilter={sport==='NFL'?nflPeriodFilter:'Any'} team={teamFilter} opponent={opponentFilter} player={searchType==='Player'?playerFilter:'Any'} position={searchType==='Player'?positionFilter:'Any'} result={resultFilter} onClearStat={stat=>setConditions(prev=>prev.filter(c=>c.statistic!==stat))} onClearGameStage={()=>setGameStage('Any')} onClearSeason={()=>{setSeasonOperator('Any');setSeasonValue('');setSeasonSecondValue('')}} onClearCareerYear={()=>{setCareerYearOperator('Any');setCareerYearValue('');setCareerYearSecondValue('')}} onClearDayOfWeek={()=>setDayOfWeekFilter('Any')} onClearMonth={()=>setMonthFilter('Any')} onClearSpecificDate={()=>setSpecificDateFilter('')} onClearPlayoffRound={()=>setPlayoffRoundFilter('Any')} onClearPeriodFilter={()=>setNflPeriodFilter('Any')} onClearTeam={()=>setTeamFilter('Any')} onClearOpponent={()=>setOpponentFilter('Any')} onClearPlayer={()=>setPlayerFilter('Any')} onClearPosition={()=>setPositionFilter('Any')} onClearResult={()=>setResultFilter('Any')} />
+            <ResultGraph rows={showPlayerTotals ? (playerTotals ?? []).map(r=>({label:r.playerName,stats:r.stats})) : results.map(r=>({label:r.entityName+' · '+(r.date||r.season),stats:r.stats}))} defs={defs} total={totalResults} />
             {showPlayerTotals ? <PlayerTotalsTable rows={playerTotals ?? []} conditions={activeConditions} defs={defs} rateStatistics={rateStatistics} scope={searchScope} sortBy={sortBy} sortDirection={sortDirection} onSort={changeGroupedSort} /> : <><p className="mt-3 text-sm text-slate-500">Select any performance to view details, then open the full game box score.</p><div className="mt-5 grid gap-3">{results.map(record => <ResultCard key={record.id} record={record} conditions={activeConditions} defs={defs} sortBy={sortBy} sortLabel={sortOptions.find(option => option.value === sortBy)?.label ?? 'Date'} onOpen={setSelectedPerformance} />)}</div></>}
             {totalResults > PAGE_SIZE && <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/8 pt-5"><button disabled={page===0||loading} onClick={()=>changePage(page-1)} className="flex-1 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-bold text-slate-300 disabled:cursor-not-allowed disabled:opacity-35 sm:flex-none">← Previous</button><div className="text-sm font-semibold text-slate-400">Page {page+1} of {Math.ceil(totalResults/PAGE_SIZE).toLocaleString()}</div><button disabled={(page+1)*PAGE_SIZE>=totalResults||loading} onClick={()=>changePage(page+1)} className="flex-1 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-bold text-slate-300 disabled:cursor-not-allowed disabled:opacity-35 sm:flex-none">Next →</button></div>}
           </> : <>
@@ -1034,3 +1036,42 @@ function PlayerBoxScore({ players, sport }: { players:GameBoxScore['playerStats'
 function DetailTile({ label, value }: { label:string; value:string }) { return <div className="rounded-xl border border-white/8 bg-black/20 px-3 py-3"><div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{label}</div><div className="mt-1 text-sm font-bold text-slate-200">{value}</div></div> }
 function formatStatKey(key:string){return key.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase())}
 function shortStat(key:string){const labels:Record<string,string>={minutes:'MIN',points:'PTS',rebounds:'REB',assists:'AST',steals:'STL',blocks:'BLK',fieldGoalsMade:'FGM',fieldGoalsAttempted:'FGA',threePointersMade:'3PM',turnovers:'TOV',passingYards:'PASS YDS',passingTouchdowns:'PASS TD',interceptions:'INT',rushingYards:'RUSH YDS',rushingTouchdowns:'RUSH TD',receptions:'REC',receivingYards:'REC YDS',receivingTouchdowns:'REC TD',sacks:'SACK'};return labels[key]??formatStatKey(key)}
+
+// Deliberately page-scoped: never imply a paginated result is a complete league dataset.
+function ResultGraph({rows,defs,total}:{rows:{label:string;stats:Record<string,number>}[];defs:{key:string;label:string}[];total:number}){
+  const [xChoice,setXChoice]=useState('')
+  const [yChoice,setYChoice]=useState('')
+  const available=defs.filter(d=>rows.some(r=>typeof r.stats[d.key]==='number'&&Number.isFinite(r.stats[d.key])))
+  const x=available.find(d=>d.key===xChoice)??available[0]
+  const y=available.find(d=>d.key===yChoice)??available[1]??available[0]
+  if(!x||!y)return null
+  const points=rows.flatMap(r=>{
+    const a=r.stats[x.key],b=r.stats[y.key]
+    return typeof a==='number'&&Number.isFinite(a)&&typeof b==='number'&&Number.isFinite(b)?[{x:a,y:b,label:r.label}]:[]
+  })
+  const domain=(values:number[])=>{
+    if(!values.length)return [0,1]
+    const lo=Math.min(...values),hi=Math.max(...values)
+    const pad=lo===hi?Math.max(Math.abs(lo)*.05,0.01):(hi-lo)*.06
+    return [lo-pad,hi+pad]
+  }
+  const [xmin,xmax]=domain(points.map(p=>p.x)),[ymin,ymax]=domain(points.map(p=>p.y))
+  const sx=(v:number)=>64+(v-xmin)/(xmax-xmin)*456
+  const sy=(v:number)=>232-(v-ymin)/(ymax-ymin)*192
+  const tick=(v:number)=>Number(v.toPrecision(4)).toLocaleString()
+  const selectClass='mt-1 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-slate-100'
+  return <details className="mt-4 rounded-xl border border-white/10 bg-black/15 p-4">
+    <summary className="cursor-pointer font-semibold text-cyan-300">Graph current result page</summary>
+    <p className="mt-2 text-sm text-slate-400">Scatter plot of matching rows on this page only ({rows.length.toLocaleString()} of {total.toLocaleString()}). Missing values are omitted.</p>
+    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+      <label className="text-xs font-medium text-slate-400">X axis<select className={selectClass} value={x.key} onChange={e=>setXChoice(e.target.value)}>{available.map(d=><option key={d.key} value={d.key}>{d.label}</option>)}</select></label>
+      <label className="text-xs font-medium text-slate-400">Y axis<select className={selectClass} value={y.key} onChange={e=>setYChoice(e.target.value)}>{available.map(d=><option key={d.key} value={d.key}>{d.label}</option>)}</select></label>
+    </div>
+    {points.length?<><svg viewBox="0 0 550 280" className="mt-3 w-full max-w-3xl" role="img" aria-label={y.label+' versus '+x.label+' for '+points.length+' current page results'}>
+      {[0,.25,.5,.75,1].map(f=><g key={f}><line x1={64} x2={520} y1={232-f*192} y2={232-f*192} stroke="#334155" strokeDasharray="3 4"/><text x={58} y={236-f*192} textAnchor="end" fontSize="10" fill="#94a3b8">{tick(ymin+f*(ymax-ymin))}</text><text x={64+f*456} y={253} textAnchor="middle" fontSize="10" fill="#94a3b8">{tick(xmin+f*(xmax-xmin))}</text></g>)}
+      <line x1="64" x2="520" y1="232" y2="232" stroke="#64748b"/><line x1="64" x2="64" y1="40" y2="232" stroke="#64748b"/>
+      {points.map((p,i)=><circle key={i} cx={sx(p.x)} cy={sy(p.y)} r="4.5" fill="#22d3ee" fillOpacity=".75" stroke="#0e7490"><title>{p.label}: {x.label} {p.x}, {y.label} {p.y}</title></circle>)}
+      <text x="292" y="273" textAnchor="middle" fontSize="10" fill="#cbd5e1">{x.label}</text><text x="64" y="20" fontSize="10" fill="#cbd5e1">{y.label}</text>
+    </svg><p className="text-xs text-slate-500">{points.length} plotted · {rows.length-points.length} omitted</p></>:<p className="mt-4 text-sm text-slate-400">No rows have both selected values.</p>}
+  </details>
+}
