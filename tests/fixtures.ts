@@ -21,6 +21,8 @@ export async function seedNba(db: PGlite) {
     SELECT game_id,1,'AAA',2,'BBB',100,40,80,10,30,20,20,10 FROM nba_games;
     INSERT INTO nba_team_games (game_id,team_id,team,opponent_id,opponent,points,fg_made,fg_attempted,three_made,three_attempted,ft_attempted,assists,turnovers)
     SELECT game_id,2,'BBB',1,'AAA',90,35,80,5,25,20,15,15 FROM nba_games;
+    UPDATE nba_player_games SET ft_made=0,offensive_rebounds=1,defensive_rebounds=rebounds-1,steals=1,blocks=1,personal_fouls=2 WHERE player_id=1;
+    UPDATE nba_team_games SET offensive_rebounds=10,ft_made=10;
   `)
 }
 
@@ -50,6 +52,10 @@ export async function seedNfl(db: PGlite) {
       ('n1','m','Missing','KC','BUF',10,100,1,NULL,NULL,NULL,NULL);
     INSERT INTO nfl_team_games(game_id,team,opponent,points,points_allowed,passing_attempts,passing_yards,passing_touchdowns,interceptions_thrown,rushing_attempts,rushing_yards)
     SELECT game_id,'KC','BUF',30,20,20,160,2,1,25,100 FROM nfl_games;
+    UPDATE nfl_player_games SET completions=5,sacks_taken=2 WHERE player_id='q' AND game_id='n1';
+    UPDATE nfl_player_games SET completions=15,sacks_taken=3 WHERE player_id='q' AND game_id='n2';
+    UPDATE nfl_player_games SET rushing_yards=5,rushing_attempts=1,receiving_touchdowns=1,rushing_touchdowns=0 WHERE player_id='r' AND game_id='n1';
+    UPDATE nfl_player_games SET rushing_yards=10,rushing_attempts=2,receiving_touchdowns=1,rushing_touchdowns=0 WHERE player_id='r' AND game_id='n2';
   `)
 }
 
