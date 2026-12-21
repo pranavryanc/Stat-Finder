@@ -152,3 +152,56 @@ filters, chart axes, scatter/trend, CSV export, grouping, and loading all
 matching rows across pagination. The CI workflow runs these checks. Live
 historical field completeness and production-scale timing still require
 a read-only production audit.
+
+## Phase 4 — chart refinement and more box-score metrics
+
+Both scatter and trend charts now use rounded numeric/calendar ticks without
+rounding the plotted values. Details identify the graphed, sorted and filtered
+statistics (with grouped counts and percentages where applicable).
+All result paging, overlapping points and missing-value handling remain intact.
+
+The shared registry adds the following derived metrics for NBA and WNBA:
+- Player: Hollinger Game Score (per-game average in season/career searches).
+- Player and team: 2-point FG percentage, points from FT percentage, points
+  from three-pointers percentage.
+- Team: assists per made FG, estimated possessions per game, estimated
+  offensive, defensive and net rating per 100 possessions.
+
+Game Score is PTS + 0.4 FGM − 0.7 FGA − 0.4(FTA − FTM) + 0.7 ORB +
+0.3 DRB + STL + 0.7 AST + 0.7 BLK − 0.4 PF − TOV. This is not PER.
+Possessions are the average of each opponent's FGA + 0.44 FTA − ORB + TOV;
+ratings divide team/opponent scoring or scoring difference by that same
+denominator. These are box-score estimates, not official NBA on-court ratings.
+The NBA start years are 1977 for Game Score, 1979 for player two-point/three-point
+shares, 1946 for player FT share, 1982 for team FT/assist share and 1985 for
+other team metrics. WNBA starts at 1997. Field completeness remains unverified
+against production.
+
+NFL adds sack rate (sacks divided by attempts plus sacks; not full QB dropbacks
+including scrambles), passing yards/completion, rushing TD rate (both players
+and teams), receiving TD per target and per catch, scrimmage yards and TD per
+touch, solo tackle share, and team pass attempt share (excludes sacks).
+All NFL additions conservatively start in 1999. No production changes required
+for these derived statistics. Regenerate the read-only audit with:
+`node --import tsx --input-type=module -e "import {advancedCoverageAuditSql} from './server/advancedStats.ts'; process.stdout.write(advancedCoverageAuditSql())" > docs/advanced-coverage-audit.sql`.
+
+### Source-dependent metrics (not available in search yet)
+
+| Requested metric | Required source and aggregation policy |
+| --- | --- |
+| PER | Full player, team and league totals/pace and minutes, regular season separate from playoffs; reproduce [Hollinger PER](https://www.basketball-reference.com/about/per.html) with league normalization of 15 and validate against reference seasons. Career requires documented minutes weighting. |
+| OWS, DWS, WS, WS/48 | Full league/team efficiency, possessions, scoring and defensive context; [Win Shares method](https://www.basketball-reference.com/about/ws.html). Sum OWS/DWS/WS across complete seasons; WS/48 from total WS and eligible minutes. Never treat partial seasons as full coverage. |
+| RAPM | Provider- and version-specific ridge regression over possession/lineup stints, with documented sample and regularization. Do not average season RAPM or interpret box-score estimates as RAPM. |
+| LEBRON | [BBall Index](https://www.bball-index.com/lebron-introduction/) provider model (box prior, adjusted on/off, roles); require authorized source export, model version and coverage. No scraping or claiming a reproduction from existing box scores. |
+| NFL ANY/A | Requires passing yards, TDs, INTs, sacks and sack yards lost. Sack yards lost is not stored in the current player schema. |
+| NFL EPA/play, success rate, CPOE | [nflverse play-by-play](https://nflreadr.nflverse.com/reference/load_pbp.html); use eligible play denominators, explicit play/position exclusions and source coverage. Do not average weekly rates. |
+
+Before importing season-level source metrics, establish permission/source
+provenance, map stable source IDs to internal player IDs, distinguish season
+stage and model version, validate sample values and actual coverage, and design
+season-aware search integration. Do not expose these metrics in unsupported game
+filters or publish an incomplete leaderboard. The offline validation command
+below is deliberately not a production loader; it validates a normalized,
+authorized export before any future migration or import:
+
+`python scripts/validate_impact_metrics.py authorized-export.csv`
