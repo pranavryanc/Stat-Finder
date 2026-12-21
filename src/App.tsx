@@ -1,5 +1,5 @@
 import { GraphCanvas } from './lib/GraphCanvas'
-import { GRAPH_MAX_ROWS, loadGraphRows, graphDomain, toGraphRows, finiteStat, trendSeries, csvGraph, groupGraphPoints, type GraphPoint, type GraphRow, type GraphLoad } from './lib/graphData'
+import { GRAPH_MAX_ROWS, loadGraphRows, niceGraphAxis, graphDetailValue, graphSortLabels, toGraphRows, finiteStat, trendSeries, csvGraph, groupGraphPoints, type GraphPoint, type GraphRow, type GraphLoad } from './lib/graphData'
 import { advancedDefinitions, advancedDefinition } from '../server/advancedStats'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { getNbaBoxScore, getNbaMeta, getNbaNearestCalendarDay, searchNba, searchNbaAggregate, type NbaCoverage } from './services/nbaApi'
@@ -820,7 +820,7 @@ export default function App() {
               </div>
             </div>
             <ActiveFilters conditions={activeConditions} defs={defs} gameStage={gameStage} seasonOperator={seasonOperator} seasonValue={seasonValue} seasonSecondValue={seasonSecondValue} careerYearOperator={searchType==='Player'?careerYearOperator:'Any'} careerYearValue={careerYearValue} careerYearSecondValue={careerYearSecondValue} dayOfWeek={dayOfWeekFilter} month={monthFilter} specificDate={specificDateFilter} playoffRound={(sport==='NBA'||sport==='WNBA')?playoffRoundFilter:'Any'} periodFilter={sport==='NFL'?nflPeriodFilter:'Any'} team={teamFilter} opponent={opponentFilter} player={searchType==='Player'?playerFilter:'Any'} position={searchType==='Player'?positionFilter:'Any'} result={resultFilter} onClearStat={stat=>setConditions(prev=>prev.filter(c=>c.statistic!==stat))} onClearGameStage={()=>setGameStage('Any')} onClearSeason={()=>{setSeasonOperator('Any');setSeasonValue('');setSeasonSecondValue('')}} onClearCareerYear={()=>{setCareerYearOperator('Any');setCareerYearValue('');setCareerYearSecondValue('')}} onClearDayOfWeek={()=>setDayOfWeekFilter('Any')} onClearMonth={()=>setMonthFilter('Any')} onClearSpecificDate={()=>setSpecificDateFilter('')} onClearPlayoffRound={()=>setPlayoffRoundFilter('Any')} onClearPeriodFilter={()=>setNflPeriodFilter('Any')} onClearTeam={()=>setTeamFilter('Any')} onClearOpponent={()=>setOpponentFilter('Any')} onClearPlayer={()=>setPlayerFilter('Any')} onClearPosition={()=>setPositionFilter('Any')} onClearResult={()=>setResultFilter('Any')} />
-            <ResultGraph key={graphQuery?.version??0} rows={toGraphRows(results,showPlayerTotals?playerTotals??[]:undefined)} defs={defs} total={totalResults} load={graphQuery?.load} />
+            <ResultGraph key={graphQuery?.version??0} rows={toGraphRows(results,showPlayerTotals?playerTotals??[]:undefined)} defs={defs} total={totalResults} load={graphQuery?.load} sortBy={sortBy} sortLabel={sortOptions.find(o=>o.value===sortBy)?.label??graphSortLabels[sortBy]??sortBy} filterKeys={activeConditions.map(c=>c.statistic)} />
             {showPlayerTotals ? <PlayerTotalsTable rows={playerTotals ?? []} conditions={activeConditions} defs={defs} rateStatistics={rateStatistics} scope={searchScope} sortBy={sortBy} sortDirection={sortDirection} onSort={changeGroupedSort} /> : <><p className="mt-3 text-sm text-slate-500">Select any performance to view details, then open the full game box score.</p><div className="mt-5 grid gap-3">{results.map(record => <ResultCard key={record.id} record={record} conditions={activeConditions} defs={defs} sortBy={sortBy} sortLabel={sortOptions.find(option => option.value === sortBy)?.label ?? 'Date'} onOpen={setSelectedPerformance} />)}</div></>}
             {totalResults > PAGE_SIZE && <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/8 pt-5"><button disabled={page===0||loading} onClick={()=>changePage(page-1)} className="flex-1 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-bold text-slate-300 disabled:cursor-not-allowed disabled:opacity-35 sm:flex-none">← Previous</button><div className="text-sm font-semibold text-slate-400">Page {page+1} of {Math.ceil(totalResults/PAGE_SIZE).toLocaleString()}</div><button disabled={(page+1)*PAGE_SIZE>=totalResults||loading} onClick={()=>changePage(page+1)} className="flex-1 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-bold text-slate-300 disabled:cursor-not-allowed disabled:opacity-35 sm:flex-none">Next →</button></div>}
           </> : <>
@@ -1050,7 +1050,7 @@ function formatStatKey(key:string){return key.replace(/([a-z])([A-Z])/g,'$1 $2')
 function shortStat(key:string){const labels:Record<string,string>={minutes:'MIN',points:'PTS',rebounds:'REB',assists:'AST',steals:'STL',blocks:'BLK',fieldGoalsMade:'FGM',fieldGoalsAttempted:'FGA',threePointersMade:'3PM',turnovers:'TOV',passingYards:'PASS YDS',passingTouchdowns:'PASS TD',interceptions:'INT',rushingYards:'RUSH YDS',rushingTouchdowns:'RUSH TD',receptions:'REC',receivingYards:'REC YDS',receivingTouchdowns:'REC TD',sacks:'SACK'};return labels[key]??formatStatKey(key)}
 
 // All-results mode is bounded and reuses the exact successful search request.
-function ResultGraph({rows,defs,total,load}:{rows:GraphRow[];defs:{key:string;label:string}[];total:number;load?:GraphLoad}){
+function ResultGraph({rows,defs,total,load,sortBy,sortLabel,filterKeys}:{rows:GraphRow[];defs:{key:string;label:string}[];total:number;load?:GraphLoad;sortBy:string;sortLabel:string;filterKeys:string[]}){
   const [open,setOpen]=useState(false)
   const [allRows,setAllRows]=useState<GraphRow[]|null>(null)
   const [loaded,setLoaded]=useState(0)
@@ -1076,11 +1076,11 @@ function ResultGraph({rows,defs,total,load}:{rows:GraphRow[];defs:{key:string;la
         : error
           ? <div className="mt-3"><p role="alert" className="text-sm text-rose-300">{error}</p><button className={pill(false)} onClick={()=>setRetry(n=>n+1)}>Retry graph</button></div>
           : <div role="status" className="mt-3 text-sm text-slate-300">Loading all matching results… {loaded.toLocaleString()} of {total.toLocaleString()}<progress className="mt-2 block w-full" max={total} value={loaded}/></div>
-      : <GraphPlot data={allRows??rows} defs={defs}/>)}
+      : <GraphPlot data={allRows??rows} defs={defs} sortBy={sortBy} sortLabel={sortLabel} filterKeys={filterKeys}/>)}
   </details>
 }
 
-function GraphPlot({data,defs}:{data:GraphRow[];defs:{key:string;label:string}[]}){
+function GraphPlot({data,defs,sortBy,sortLabel,filterKeys}:{data:GraphRow[];defs:{key:string;label:string}[];sortBy:string;sortLabel:string;filterKeys:string[]}){
   const [xChoice,setXChoice]=useState('')
   const [yChoice,setYChoice]=useState('')
   const [mode,setMode]=useState<'scatter'|'trend'>('scatter')
@@ -1101,14 +1101,13 @@ function GraphPlot({data,defs}:{data:GraphRow[];defs:{key:string;label:string}[]
   }),[x,y,trend,series,data])
   const pointGroups=useMemo(()=>groupGraphPoints(points),[points])
   const selected=pointGroups.find(p=>p.key===selectedPoint)
-  const [xmin,xmax]=useMemo(()=>graphDomain(trend?series.map(p=>p.time):points.map(p=>p.x),trend&&series.some(p=>/^\d{4}-\d{2}-\d{2}$/.test(p.label))?86400000:0),[trend,series,points])
-  const [ymin,ymax]=useMemo(()=>graphDomain(points.map(p=>p.y)),[points])
+  const dateAxis=trend&&series.some(p=>/^\d{4}-\d{2}-\d{2}$/.test(p.label))
+  const xAxis=useMemo(()=>niceGraphAxis(trend?series.map(p=>p.time):points.map(p=>p.x),dateAxis?'date':trend?'year':'numeric'),[dateAxis,trend,series,points])
+  const yAxis=useMemo(()=>niceGraphAxis(points.map(p=>p.y)),[points])
+  const {min:xmin,max:xmax}=xAxis,{min:ymin,max:ymax}=yAxis
   if(!x||!y)return <p className="mt-3 text-sm text-slate-400">No graphable statistics are available for these {data.length.toLocaleString()} matching rows.</p>
   const sx=(v:number)=>64+(v-xmin)/(xmax-xmin)*456
   const sy=(v:number)=>232-(v-ymin)/(ymax-ymin)*192
-  const tick=(v:number)=>Number(v.toPrecision(4)).toLocaleString()
-  const dateAxis=trend&&series.some(p=>/^\d{4}-\d{2}-\d{2}$/.test(p.label))
-  const timeTick=(v:number)=>dateAxis?new Date(v).toISOString().slice(0,10):String(Math.round(v))
   const selectClass='mt-1 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-slate-100'
   // Break each line at missing observations; never join across missing values.
   const large=pointGroups.length>400
@@ -1129,7 +1128,7 @@ function GraphPlot({data,defs}:{data:GraphRow[];defs:{key:string;label:string}[]
       {trend?<label className="text-xs font-medium text-slate-400">Entity<select className={selectClass} value={entity[0]} onChange={e=>{setEntityChoice(e.target.value);setSelectedPoint(null);setDetailPage(0)}}>{entities.map(([id,name])=><option key={id} value={id}>{name} ({id})</option>)}</select></label>:<label className="text-xs font-medium text-slate-400">X axis<select className={selectClass} value={x.key} onChange={e=>{setXChoice(e.target.value);setSelectedPoint(null);setDetailPage(0)}}>{available.map(d=><option key={d.key} value={d.key}>{d.label}</option>)}</select></label>}
       <label className="text-xs font-medium text-slate-400">Y axis<select className={selectClass} value={y.key} onChange={e=>{setYChoice(e.target.value);setSelectedPoint(null);setDetailPage(0)}}>{available.map(d=><option key={d.key} value={d.key}>{d.label}</option>)}</select></label>
     </div>
-    {points.length?<><p className="mt-3 text-xs text-slate-400">Click or tap a point to see who it represents. {large?'Focus the graph and use arrow keys to select points.':'You can also use Tab and Enter.'}</p>{large?<GraphCanvas groups={pointGroups} selected={selectedPoint} select={key=>{setSelectedPoint(key);setDetailPage(0)}} xmin={xmin} xmax={xmax} ymin={ymin} ymax={ymax} xLabel={trend?'Date / season':x.label} yLabel={y.label} timeAxis={trend} dateAxis={dateAxis} series={series}/>:<svg viewBox="0 0 550 280" className="mt-1 w-full max-w-3xl" role="group" aria-label={y.label+' versus '+(trend?'time':x.label)+' for '+points.length+' matching results'}
+    {points.length?<><p className="mt-3 text-xs text-slate-400">Click or tap a point to see who it represents. {large?'Focus the graph and use arrow keys to select points.':'You can also use Tab and Enter.'}</p>{large?<GraphCanvas groups={pointGroups} selected={selectedPoint} select={key=>{setSelectedPoint(key);setDetailPage(0)}} xAxis={xAxis} yAxis={yAxis} xLabel={trend?'Date / season':x.label} yLabel={y.label} timeAxis={trend} dateAxis={dateAxis} series={series}/>:<svg viewBox="0 0 550 280" className="mt-1 w-full max-w-3xl" role="group" aria-label={y.label+' versus '+(trend?'time':x.label)+' for '+points.length+' matching results'}
       onClick={event=>{
         // Nearest-point selection works even when touch targets slightly overlap.
         // Keyboard or assistive-technology activation is handled by each marker.
@@ -1144,7 +1143,8 @@ function GraphPlot({data,defs}:{data:GraphRow[];defs:{key:string;label:string}[]
         }
         if(nearest!==null){setSelectedPoint(nearest);setDetailPage(0)}
       }}>
-      {[0,.25,.5,.75,1].map(f=><g key={f}><line x1={64} x2={520} y1={232-f*192} y2={232-f*192} stroke="#334155" strokeDasharray="3 4"/><text x={58} y={236-f*192} textAnchor="end" fontSize="10" fill="#94a3b8">{tick(ymin+f*(ymax-ymin))}</text><text x={64+f*456} y={253} textAnchor="middle" fontSize="10" fill="#94a3b8">{trend?timeTick(xmin+f*(xmax-xmin)):tick(xmin+f*(xmax-xmin))}</text></g>)}
+      {yAxis.ticks.map(t=><g key={t.value}><line x1={64} x2={520} y1={sy(t.value)} y2={sy(t.value)} stroke="#334155" strokeDasharray="3 4"/><text x={58} y={sy(t.value)+4} textAnchor="end" fontSize="10" fill="#94a3b8">{t.label}</text></g>)}
+      {xAxis.ticks.map(t=><text key={t.value} x={sx(t.value)} y={253} textAnchor="middle" fontSize="10" fill="#94a3b8">{t.label}</text>)}
       <line x1="64" x2="520" y1="232" y2="232" stroke="#64748b"/><line x1="64" x2="64" y1="40" y2="232" stroke="#64748b"/>
       {trend&&<path d={path} fill="none" stroke="#22d3ee" strokeWidth="1.5"/>}
       {pointGroups.map(p=>{
@@ -1171,7 +1171,12 @@ function GraphPlot({data,defs}:{data:GraphRow[];defs:{key:string;label:string}[]
           <p className="font-bold text-slate-100">{row.entityName}</p>
           {(row.timeLabel||row.team&&row.team!=='—')&&<p className="mt-1 text-xs text-slate-400">{[row.timeLabel,row.team&&row.team!=='—'?row.team:undefined,row.opponent&&row.opponent!=='—'?'vs '+row.opponent:undefined].filter(Boolean).join(' · ')}</p>}
           <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-2 text-sm">
-            {(trend?[y]:x.key===y.key?[x]:[x,y]).map(def=><div key={def.key}><dt className="text-xs text-slate-400">{def.label}</dt><dd className="font-semibold tabular-nums text-cyan-100">{finiteStat(row.stats[def.key])?row.stats[def.key].toLocaleString(undefined,{maximumFractionDigits:6}):'—'}</dd></div>)}
+            {Array.from(new Set([...(trend?[y.key]:[x.key,y.key]),sortBy,...filterKeys])).map(key=>{
+              const graphed=key===y.key||(!trend&&key===x.key),sorted=key===sortBy,filtered=filterKeys.includes(key)
+              const label=sorted?sortLabel:defs.find(d=>d.key===key)?.label??graphSortLabels[key]??key
+              const value=graphDetailValue(row,key)
+              return <div key={key}><dt className="text-xs text-slate-400">{label}<span className="ml-1 text-[10px] text-slate-500">({[graphed?'Graphed':null,sorted?'Sorted by':null,filtered?'Filtered':null].filter(Boolean).join(' · ')})</span></dt><dd className="font-semibold tabular-nums text-cyan-100">{finiteStat(value)?value.toLocaleString(undefined,{maximumFractionDigits:6}):value||'—'}{finiteStat(value)&&['percentGames','percentSeasons'].includes(key)?'%':''}</dd></div>
+            })}
           </dl>
         </div>)}
       </div>
