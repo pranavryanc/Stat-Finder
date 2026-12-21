@@ -29,5 +29,10 @@
         }
       ]
     }
-  ]
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "feature/advanced-stat-registry": false
+    }
+  }
 }

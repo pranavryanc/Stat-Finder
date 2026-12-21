@@ -15,25 +15,27 @@
     "build:all": "npm run build && npm run build:api",
     "start:api": "node dist-server/index.js",
     "db:nfl": "psql \"$DATABASE_URL\" -f db/003_nfl.sql",
-    "ingest:nfl": "python3 scripts/ingest_nfl.py --start 1999 --end 2025"
+    "ingest:nfl": "python3 scripts/ingest_nfl.py --start 1999 --end 2025",
+    "test": "node --import tsx --test tests/*.test.ts"
   },
   "dependencies": {
     "express": "5.2.1",
     "pg": "8.23.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.3",
+    "@tailwindcss/vite": "4.3.3",
+    "@types/express": "5.0.6",
+    "@types/node": "26.2.0",
+    "@types/pg": "8.23.1",
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.4",
-    "@types/express": "5.0.6",
-    "@types/pg": "8.23.1",
-    "tsx": "4.23.12",
-    "@types/node": "26.2.0",
-    "vite": "8.4.0",
     "@vitejs/plugin-react": "6.1.0",
-    "typescript": "7.0.2",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "tailwindcss": "4.3.3",
-    "@tailwindcss/vite": "4.3.3"
+    "tsx": "4.23.12",
+    "typescript": "7.0.2",
+    "vite": "8.4.0"
   }
 }
