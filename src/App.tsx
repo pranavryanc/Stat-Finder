@@ -1,4 +1,4 @@
-import { GRAPH_LIMIT, toGraphRows, finiteStat, trendSeries, csvGraph, type GraphRow } from './lib/graphData'
+import { GRAPH_LIMIT, toGraphRows, finiteStat, trendSeries, csvGraph, groupGraphPoints, type GraphPoint, type GraphRow } from './lib/graphData'
 import { advancedDefinitions, advancedDefinition } from '../server/advancedStats'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { getNbaBoxScore, getNbaMeta, getNbaNearestCalendarDay, searchNba, searchNbaAggregate, type NbaCoverage } from './services/nbaApi'
@@ -1054,6 +1054,7 @@ function ResultGraph({rows,defs,total,load}:{rows:GraphRow[];defs:{key:string;la
   const [yChoice,setYChoice]=useState('')
   const [mode,setMode]=useState<'scatter'|'trend'>('scatter')
   const [entityChoice,setEntityChoice]=useState('')
+  const [selectedPoint,setSelectedPoint]=useState<string|null>(null)
   const [allRows,setAllRows]=useState<GraphRow[]|null>(null)
   const [loading,setLoading]=useState(false)
   const [error,setError]=useState('')
@@ -1068,10 +1069,12 @@ function ResultGraph({rows,defs,total,load}:{rows:GraphRow[];defs:{key:string;la
   const y=available.find(d=>d.key===yChoice)??available[1]??available[0]
   if(!x||!y)return null
   const series=trend?trendSeries(data,entity[0],y.key):[]
-  const points=trend?series.flatMap(p=>p.value===null?[]:[{x:p.time,y:p.value,label:p.label}]):data.flatMap(r=>{
+  const points:GraphPoint[]=trend?series.flatMap(p=>p.value===null?[]:[{x:p.time,y:p.value,row:p.row}]):data.flatMap(r=>{
     const a=r.stats[x.key],b=r.stats[y.key]
-    return finiteStat(a)&&finiteStat(b)?[{x:a,y:b,label:r.label}]:[]
+    return finiteStat(a)&&finiteStat(b)?[{x:a,y:b,row:r}]:[]
   })
+  const pointGroups=groupGraphPoints(points)
+  const selected=pointGroups.find(p=>p.key===selectedPoint)
   const domain=(values:number[])=>{
     if(!values.length)return [0,1]
     const lo=Math.min(...values),hi=Math.max(...values)
@@ -1090,7 +1093,7 @@ function ResultGraph({rows,defs,total,load}:{rows:GraphRow[];defs:{key:string;la
   async function loadAll(){
     if(!load||loading)return
     setLoading(true);setError('')
-    try{setAllRows(await load())}catch(e){setError(e instanceof Error?e.message:'Graph data could not be loaded.')}finally{setLoading(false)}
+    try{setAllRows(await load());setSelectedPoint(null)}catch(e){setError(e instanceof Error?e.message:'Graph data could not be loaded.')}finally{setLoading(false)}
   }
   function download(){
     const blob=new Blob([csvGraph(trend?data.filter(r=>r.entityId===entity[0]):data,trend?[y.key]:Array.from(new Set([x.key,y.key])))],{type:'text/csv;charset=utf-8'})
@@ -1103,21 +1106,61 @@ function ResultGraph({rows,defs,total,load}:{rows:GraphRow[];defs:{key:string;la
     <div className="mt-3 flex flex-wrap gap-2">
       {!complete&&total<=GRAPH_LIMIT&&load&&<button className={pill(false)} onClick={loadAll} disabled={loading}>{loading?'Loading…':'Load all matching results'}</button>}
       {!complete&&total>GRAPH_LIMIT&&<span className="text-xs text-slate-400">Narrow to {GRAPH_LIMIT} results or fewer to load every match.</span>}
-      <button className={pill(!trend)} onClick={()=>setMode('scatter')}>Scatter</button>
-      {canTrend&&<button className={pill(trend)} onClick={()=>setMode('trend')}>Trend</button>}
+      <button className={pill(!trend)} onClick={()=>{setMode('scatter');setSelectedPoint(null)}}>Scatter</button>
+      {canTrend&&<button className={pill(trend)} onClick={()=>{setMode('trend');setSelectedPoint(null)}}>Trend</button>}
       <button className={pill(false)} onClick={download}>Export CSV</button>
     </div>
     {error&&<p role="alert" className="mt-2 text-sm text-rose-300">{error}</p>}
     <div className="mt-3 grid gap-3 sm:grid-cols-2">
-      {trend?<label className="text-xs font-medium text-slate-400">Entity<select className={selectClass} value={entity[0]} onChange={e=>setEntityChoice(e.target.value)}>{entities.map(([id,name])=><option key={id} value={id}>{name} ({id})</option>)}</select></label>:<label className="text-xs font-medium text-slate-400">X axis<select className={selectClass} value={x.key} onChange={e=>setXChoice(e.target.value)}>{available.map(d=><option key={d.key} value={d.key}>{d.label}</option>)}</select></label>}
-      <label className="text-xs font-medium text-slate-400">Y axis<select className={selectClass} value={y.key} onChange={e=>setYChoice(e.target.value)}>{available.map(d=><option key={d.key} value={d.key}>{d.label}</option>)}</select></label>
+      {trend?<label className="text-xs font-medium text-slate-400">Entity<select className={selectClass} value={entity[0]} onChange={e=>{setEntityChoice(e.target.value);setSelectedPoint(null)}}>{entities.map(([id,name])=><option key={id} value={id}>{name} ({id})</option>)}</select></label>:<label className="text-xs font-medium text-slate-400">X axis<select className={selectClass} value={x.key} onChange={e=>{setXChoice(e.target.value);setSelectedPoint(null)}}>{available.map(d=><option key={d.key} value={d.key}>{d.label}</option>)}</select></label>}
+      <label className="text-xs font-medium text-slate-400">Y axis<select className={selectClass} value={y.key} onChange={e=>{setYChoice(e.target.value);setSelectedPoint(null)}}>{available.map(d=><option key={d.key} value={d.key}>{d.label}</option>)}</select></label>
     </div>
-    {points.length?<><svg viewBox="0 0 550 280" className="mt-3 w-full max-w-3xl" role="img" aria-label={y.label+' versus '+(trend?'time':x.label)+' for '+points.length+' matching results'}>
+    {points.length?<><p className="mt-3 text-xs text-slate-400">Click or tap a point to see who it represents. You can also use Tab and Enter.</p><svg viewBox="0 0 550 280" className="mt-1 w-full max-w-3xl" role="group" aria-label={y.label+' versus '+(trend?'time':x.label)+' for '+points.length+' matching results'}
+      onClick={event=>{
+        // Nearest-point selection works even when touch targets slightly overlap.
+        // Keyboard or assistive-technology activation is handled by each marker.
+        if(event.detail===0)return
+        const matrix=event.currentTarget.getScreenCTM()
+        if(!matrix)return
+        let nearest:string|null=null,best=22**2
+        for(const point of pointGroups){
+          const screen=new DOMPoint(sx(point.x),sy(point.y)).matrixTransform(matrix)
+          const distance=(screen.x-event.clientX)**2+(screen.y-event.clientY)**2
+          if(distance<=best){nearest=point.key;best=distance}
+        }
+        if(nearest!==null)setSelectedPoint(nearest)
+      }}>
       {[0,.25,.5,.75,1].map(f=><g key={f}><line x1={64} x2={520} y1={232-f*192} y2={232-f*192} stroke="#334155" strokeDasharray="3 4"/><text x={58} y={236-f*192} textAnchor="end" fontSize="10" fill="#94a3b8">{tick(ymin+f*(ymax-ymin))}</text><text x={64+f*456} y={253} textAnchor="middle" fontSize="10" fill="#94a3b8">{trend?timeTick(xmin+f*(xmax-xmin)):tick(xmin+f*(xmax-xmin))}</text></g>)}
       <line x1="64" x2="520" y1="232" y2="232" stroke="#64748b"/><line x1="64" x2="64" y1="40" y2="232" stroke="#64748b"/>
       {trend&&<path d={path} fill="none" stroke="#22d3ee" strokeWidth="1.5"/>}
-      {points.map((p,i)=><circle key={i} cx={sx(p.x)} cy={sy(p.y)} r="4.5" fill="#22d3ee" fillOpacity=".75" stroke="#0e7490"><title>{p.label}: {trend?'':x.label+' '+p.x+', '}{y.label} {p.y}</title></circle>)}
+      {pointGroups.map(p=>{
+        const active=selected?.key===p.key
+        const label=p.points.length===1?p.points[0].row.label:p.points.length+' overlapping results'
+        return <g key={p.key} role="button" tabIndex={0} aria-label={'Show details for '+label} aria-pressed={active}
+          className="cursor-pointer outline-none focus-visible:[&>circle:last-child]:stroke-white focus-visible:[&>circle:last-child]:stroke-[3]"
+          onClick={event=>{if(event.detail===0)setSelectedPoint(p.key)}}
+          onKeyDown={event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();setSelectedPoint(p.key)}}}>
+          <title>{label}: {trend?'':x.label+' '+p.x+', '}{y.label} {p.y}</title>
+          <circle cx={sx(p.x)} cy={sy(p.y)} r="13" fill="transparent"/>
+          <circle cx={sx(p.x)} cy={sy(p.y)} r={active?7:p.points.length>1?6:4.5} fill={active?'#fbbf24':'#22d3ee'} fillOpacity={active?1:.8} stroke={active?'#fef3c7':'#0e7490'} strokeWidth={active?2:1}/>
+        </g>
+      })}
       <text x="292" y="273" textAnchor="middle" fontSize="10" fill="#cbd5e1">{trend?'Date / season':x.label}</text><text x="64" y="20" fontSize="10" fill="#cbd5e1">{y.label}</text>
-    </svg><p className="text-xs text-slate-500">{points.length} plotted · {(trend?series.length:data.length)-points.length} missing</p></>:<p className="mt-4 text-sm text-slate-400">No matching rows have the selected values.</p>}
+    </svg><p className="text-xs text-slate-500">{points.length} plotted · {(trend?series.length:data.length)-points.length} missing</p>
+    {selected&&<section aria-label="Selected plot point" className="mt-3 rounded-xl border border-cyan-400/30 bg-slate-950/70 p-3 sm:p-4">
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <div className="text-xs font-bold uppercase tracking-wider text-cyan-300">{selected.points.length===1?'Selected result':selected.points.length+' results at this point'}</div>
+        <button type="button" onClick={()=>setSelectedPoint(null)} className="rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-white/10">Clear selection</button>
+      </div>
+      <div aria-live="polite" className="max-h-80 space-y-2 overflow-y-auto">
+        {selected.points.map(({row},index)=><div key={index} className="rounded-lg border border-white/10 bg-white/[.03] p-3">
+          <p className="font-bold text-slate-100">{row.entityName}</p>
+          {(row.timeLabel||row.team&&row.team!=='—')&&<p className="mt-1 text-xs text-slate-400">{[row.timeLabel,row.team&&row.team!=='—'?row.team:undefined,row.opponent&&row.opponent!=='—'?'vs '+row.opponent:undefined].filter(Boolean).join(' · ')}</p>}
+          <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-2 text-sm">
+            {(trend?[y]:x.key===y.key?[x]:[x,y]).map(def=><div key={def.key}><dt className="text-xs text-slate-400">{def.label}</dt><dd className="font-semibold tabular-nums text-cyan-100">{finiteStat(row.stats[def.key])?row.stats[def.key].toLocaleString(undefined,{maximumFractionDigits:6}):'—'}</dd></div>)}
+          </dl>
+        </div>)}
+      </div>
+    </section>}</>:<p className="mt-4 text-sm text-slate-400">No matching rows have the selected values.</p>}
   </details>
 }

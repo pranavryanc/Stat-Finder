@@ -134,13 +134,17 @@ test('NFL player and team advanced metrics across scopes and grouped searches',a
 })
 
 test('graph rows use stable identities, preserve missing values, chronology, and safe CSV',async()=>{
-  const {toGraphRows,trendSeries,csvGraph}=await import('../src/lib/graphData')
+  const {toGraphRows,trendSeries,csvGraph,groupGraphPoints}=await import('../src/lib/graphData')
   const r=await search({searchType:'Player',player:'A',conditions:[ts]})
   const rows=toGraphRows(r.records)
   assert.equal(rows[0].entityId,'1')
   assert.ok(rows.every(x=>Number.isFinite(x.time)))
   const series=trendSeries(rows,'1','trueShootingPct')
   assert.equal(series.length,3)
+  assert.equal(series[0].row.entityName,'A')
+  const overlapping=groupGraphPoints(rows.map(row=>({x:1,y:2,row})))
+  assert.equal(overlapping.length,1)
+  assert.equal(overlapping[0].points.length,rows.length)
   assert.ok(series.every((x,i)=>i===0||x.time>=series[i-1].time))
   const missing=trendSeries([...rows,{label:'missing',entityName:'A',entityId:'1',time:0,stats:{}}],'1','trueShootingPct')
   assert.equal(missing[0].value,null)

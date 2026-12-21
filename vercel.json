@@ -32,7 +32,8 @@
   ],
   "git": {
     "deploymentEnabled": {
-      "feature/advanced-stat-registry": false
+      "feature/advanced-stat-registry": false,
+      "feature/clickable-graph-points": false
     }
   }
 }
