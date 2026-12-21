@@ -114,11 +114,25 @@ and browser interaction still need staging verification before deployment.
 Graph Results now supports scatter and chronological trend charts using the
 existing search result payload. Trend lines are grouped by stable IDs rather
 than player names. A null input breaks the line; filtered-out games or seasons
-are not represented. Users can load all matching rows (maximum 200) in one
-read-only request using the exact previously successful search payload. The
-chart verifies the returned total and row count, and retains explicit page
-scope for larger sets. CSV export contains numeric values and safely escaped
-labels. Career or grouped rows support scatter (not a time series).
+are not represented. Opening Graph Results automatically loads all matches,
+independently of table pagination, via sequential read-only pages of up to
+2,000 rows using the exact previously successful search payload. Stable SQL
+tie-breakers, total/row-count checks and duplicate-ID detection protect against
+incomplete plots; this is not a transactional snapshot across pages. The browser
+cancels the load on close or a new search. The existing API rate limits remain
+in force. A transparent 50,000-result safety ceiling prevents very broad
+historical queries from exhausting browser memory or backend capacity; no
+partial graph is shown for those searches. Production-scale timing must be
+checked before increasing that ceiling.
+
+Smaller charts use SVG; charts with more than 400 unique coordinates use
+canvas. Every valid coordinate is rendered, with exact overlaps grouped by
+coordinate and marker size indicating multiplicity. Point details remain
+accessible by click/tap and keyboard, with paginated details for large overlap
+groups. Counts distinguish plotted records, distinct dots, overlapping records,
+and omissions for missing statistics. Trend mode explicitly counts rows outside
+the selected entity/date coverage. CSV export contains numeric values and
+safely escaped labels. Career or grouped rows support scatter (not a time series).
 
 The read-only audit covers each registry entry across NBA, WNBA and NFL,
 separating eligible rows with complete components from rows with a defined
