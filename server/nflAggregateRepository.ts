@@ -1,5 +1,5 @@
 import { searchPageLimit } from './graphLimits.js'
-import { advancedAliases, aggregateAdvancedColumns, groupedSeasonRate, advancedDefinition } from './advancedStats.js'
+import { nflContextJoins, advancedAliases, aggregateAdvancedColumns, groupedSeasonRate, advancedDefinition } from './advancedStats.js'
 import { pool } from './db.js'
 import { NFL_TEAM_COVERAGE } from './nflCoverage.js'
 
@@ -634,6 +634,7 @@ function playerAgg(
     FROM nfl_player_games p
     JOIN nfl_games g
       ON g.game_id=p.game_id
+    ${nflContextJoins('Player','p')}
     ${
       useCareerYear
         ? `JOIN career_seasons cy
