@@ -24,9 +24,9 @@ after(async () => { await pool?.end(); await db.close() })
 const approx = (actual: number, expected: number, tolerance = 0.001) => assert.ok(Math.abs(actual-expected)<tolerance, `${actual} != ${expected}`)
 const ts = {statistic:'trueShootingPct',operator:'gte' as const,value:0.4}
 test('registry is distinct by league/entity and coverage uses required fields', () => {
-  assert.equal(new Set(advancedStats.filter(s=>s.sport==='NBA').map(s=>s.key)).size,21)
-  assert.equal(advancedDefinitions('NBA','Team').length,14)
-  assert.equal(advancedDefinitions('WNBA','Player').length,16)
+  assert.equal(new Set(advancedStats.filter(s=>s.sport==='NBA').map(s=>s.key)).size,44)
+  assert.equal(advancedDefinitions('NBA','Team').length,23)
+  assert.equal(advancedDefinitions('WNBA','Player').length,30)
   assert.equal(coverageFor('Player',['effectiveFieldGoalPct'],1946,2026).startYear,1979)
   assert.equal(coverageFor('Team',['turnoverPct'],1946,2026).startYear,1985)
 })
@@ -215,4 +215,56 @@ test('rounded graph ticks contain every point and point details retain sort valu
   assert.equal(graphDetailValue(row,'matchingGames'),3)
   assert.equal(graphDetailValue(row,'percentGames'),75)
   assert.equal(graphDetailValue(row,'blocks'),undefined)
+})
+
+test('contextual Four Factors, PIE, estimated usage and overtime pace preserve real coverage',async()=>{
+  const teams=await search({searchType:'Team',team:'AAA',conditions:[{statistic:'offensiveReboundPct',operator:'gte',value:.2}]})
+  approx(teams.records[0].stats.offensiveReboundPct,.25)
+  approx(teams.records[0].stats.defensiveReboundPct,.75)
+  approx(teams.records[0].stats.opponentEffectiveFieldGoalPct,37.5/80)
+  const existing=await search({searchType:'Player',player:'A'})
+  assert.ok(existing.records.every(r=>r.stats.usagePct===undefined)) // incomplete fixture minutes
+  assert.ok(existing.records.every(r=>Number.isFinite(r.stats.playerImpactEstimate)))
+  await db.exec(`
+    INSERT INTO nba_games(game_id,season,game_date,season_type,home_team_id,home_team,away_team_id,away_team,home_score,away_score)
+      VALUES('context','2025-26','2025-11-01','Regular Season',1,'AAA',2,'BBB',100,90);
+    INSERT INTO nba_team_games SELECT 'context',team_id,team,opponent_id,opponent,points,rebounds,assists,steals,blocks,fg_made,fg_attempted,fg_pct,three_made,three_attempted,three_pct,ft_made,ft_attempted,ft_pct,offensive_rebounds,defensive_rebounds,turnovers,personal_fouls,plus_minus FROM nba_team_games WHERE game_id='g1';
+    INSERT INTO nba_player_games(game_id,player_id,player_name,team_id,team,opponent_id,opponent,played,minutes,points,fg_made,fg_attempted,three_made,three_attempted,ft_made,ft_attempted,rebounds,offensive_rebounds,defensive_rebounds,assists,steals,blocks,personal_fouls,turnovers)
+    SELECT 'context',100+i,'Context '||i,CASE WHEN i<=5 THEN 1 ELSE 2 END,CASE WHEN i<=5 THEN 'AAA' ELSE 'BBB' END,
+      CASE WHEN i<=5 THEN 2 ELSE 1 END,CASE WHEN i<=5 THEN 'BBB' ELSE 'AAA' END,true,53,20,8,16,2,6,2,4,8,2,6,4,1,1,4,2 FROM generate_series(1,10) i;
+  `)
+  const r=(await search({searchType:'Player',player:'Context 1',conditions:[{statistic:'usagePct',operator:'gte',value:.1}]})).records.find(r=>r.entityName==='Context 1')!
+  approx(r.stats.usagePct,(16+1.76+2)/(80+8.8+10))
+  approx(r.stats.playerOffensiveReboundPct,2/40)
+  approx(r.stats.playerTotalReboundPct,8/80)
+  approx(r.stats.assistPct,4/(40-8))
+  approx(r.stats.pointsPer100Poss,2000/91.3)
+  const t=(await search({searchType:'Team',team:'AAA',conditions:[{statistic:'estimatedPace',operator:'gte',value:80}]})).records[0]
+  assert.equal(t.gameId,'context')
+  approx(t.stats.estimatedPace,91.3*48/53)
+  const season=await aggregate({scope:'Season',searchType:'Player',player:'Context 1',seasonOperator:'Exactly',seasonValue:'2025-26',conditions:[{statistic:'usagePct',operator:'gte',value:.1}]})
+  approx(season.records.find(r=>r.entityName==='Context 1')!.stats.usagePct,r.stats.usagePct)
+})
+test('source-backed season metrics enforce stage, exact game counts and full-season scope',async()=>{
+  const s=await aggregate({scope:'Season',searchType:'Player',player:'A',gameStage:'Regular Season',conditions:[{statistic:'impact_per',operator:'gte',value:20}],sortBy:'impact_per'})
+  assert.equal(s.total,1)
+  assert.equal(s.records[0].stats.impact_per,21)
+  assert.equal(s.records[0].stats.impact_openrapm,undefined)
+  const combined=await aggregate({scope:'Season',searchType:'Player',player:'A',conditions:[{statistic:'impact_openrapm',operator:'gte',value:3}]})
+  assert.equal(combined.total,1)
+  assert.equal(combined.records[0].stats.impact_openrapm,4.5)
+  await assert.rejects(aggregate({scope:'Career',searchType:'Player',conditions:[{statistic:'impact_per',operator:'gte',value:10}]}),/full-season/)
+  await assert.rejects(aggregate({scope:'Season',searchType:'Player',gameStage:'Regular Season',team:'AAA',conditions:[{statistic:'impact_per',operator:'gte',value:10}]}),/full-season/)
+  await assert.rejects(aggregate({scope:'Season',searchType:'Player',gameStage:'Regular Season',groupByPlayer:true,conditions:[{statistic:'impact_per',operator:'gte',value:10}]}),/full-season/)
+})
+test('NFL new source components preserve signed values and ratio-of-sums',async()=>{
+  const {searchNfl}=await import('../server/nflRepository')
+  const {searchNflAggregate}=await import('../server/nflAggregateRepository')
+  const g=await searchNfl({searchType:'Player',player:'QB',conditions:[{statistic:'passingEpaPerDropback',operator:'lte',value:0}]})
+  assert.equal(g.total,1);approx(g.records[0].stats.passingEpaPerDropback,-3/33)
+  const c=await searchNflAggregate({scope:'Career',searchType:'Player',player:'QB',conditions:[{statistic:'adjustedNetYardsPerAttempt',operator:'gte',value:0}]})
+  approx(c.records[0].stats.adjustedNetYardsPerAttempt,218/45)
+  approx(c.records[0].stats.passingEpaPerDropback,1/45)
+  approx(c.records[0].stats.passingAirYardsPerAttempt,270/40)
+  assert.ok((await searchNfl({searchType:'Player',player:'Missing'})).records.every(r=>r.stats.passingEpaPerDropback===undefined))
 })
