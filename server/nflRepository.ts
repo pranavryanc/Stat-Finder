@@ -1,5 +1,5 @@
 import { searchPageLimit } from './graphLimits.js'
-import { gameAdvancedSql, groupedGameRate, advancedDefinition, valueColumn } from './advancedStats.js'
+import { nflContextJoins, gameAdvancedSql, groupedGameRate, advancedDefinition, valueColumn } from './advancedStats.js'
 import { pool } from './db.js'
 
 type Condition = {
@@ -807,6 +807,7 @@ export async function searchNfl(body: Body) {
       ? `nfl_player_games p
          JOIN nfl_games g
            ON g.game_id=p.game_id
+         ${nflContextJoins('Player','p')}
          ${
            useCareerYear
              ? `JOIN career_seasons cy

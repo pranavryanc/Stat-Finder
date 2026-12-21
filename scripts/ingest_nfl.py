@@ -16,6 +16,7 @@ from datetime import datetime
 
 import nflreadpy as nfl
 import psycopg
+from nfl_advanced_components import advanced_components
 
 DB = os.getenv('DATABASE_URL', 'postgresql://localhost/stat_finder')
 
@@ -172,9 +173,10 @@ INSERT INTO nfl_player_games(
     targets,receptions,receiving_yards,receiving_touchdowns,yards_per_reception,
     tackles,solo_tackles,assisted_tackles,sacks,defensive_interceptions,
     forced_fumbles,fumble_recoveries,defensive_touchdowns,
-    field_goals_made,field_goals_attempted,longest_field_goal,extra_points_made,extra_points_attempted
+    field_goals_made,field_goals_attempted,longest_field_goal,extra_points_made,extra_points_attempted,
+    sack_yards_lost,passing_epa,rushing_epa,receiving_epa,passing_air_yards,receiving_air_yards,receiving_yards_after_catch,passing_first_downs,rushing_first_downs,receiving_first_downs
 )
-VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
 ON CONFLICT(game_id,player_id) DO UPDATE SET
     player_name=EXCLUDED.player_name,
     team=EXCLUDED.team,
@@ -210,7 +212,17 @@ ON CONFLICT(game_id,player_id) DO UPDATE SET
     field_goals_attempted=EXCLUDED.field_goals_attempted,
     longest_field_goal=EXCLUDED.longest_field_goal,
     extra_points_made=EXCLUDED.extra_points_made,
-    extra_points_attempted=EXCLUDED.extra_points_attempted
+    extra_points_attempted=EXCLUDED.extra_points_attempted,
+    sack_yards_lost=COALESCE(EXCLUDED.sack_yards_lost,nfl_player_games.sack_yards_lost),
+    passing_epa=COALESCE(EXCLUDED.passing_epa,nfl_player_games.passing_epa),
+    rushing_epa=COALESCE(EXCLUDED.rushing_epa,nfl_player_games.rushing_epa),
+    receiving_epa=COALESCE(EXCLUDED.receiving_epa,nfl_player_games.receiving_epa),
+    passing_air_yards=COALESCE(EXCLUDED.passing_air_yards,nfl_player_games.passing_air_yards),
+    receiving_air_yards=COALESCE(EXCLUDED.receiving_air_yards,nfl_player_games.receiving_air_yards),
+    receiving_yards_after_catch=COALESCE(EXCLUDED.receiving_yards_after_catch,nfl_player_games.receiving_yards_after_catch),
+    passing_first_downs=COALESCE(EXCLUDED.passing_first_downs,nfl_player_games.passing_first_downs),
+    rushing_first_downs=COALESCE(EXCLUDED.rushing_first_downs,nfl_player_games.rushing_first_downs),
+    receiving_first_downs=COALESCE(EXCLUDED.receiving_first_downs,nfl_player_games.receiving_first_downs)
 '''
 
 TEAM_SQL = '''
@@ -423,6 +435,7 @@ def main():
                     n(r, 'fg_long', 'longest_fg'),
                     n(r, 'pat_made', 'xp_made'),
                     n(r, 'pat_att', 'xp_attempts'),
+                    *advanced_components(r),
                 ))
 
             with conn.cursor() as cur:

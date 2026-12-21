@@ -3,6 +3,7 @@ import type { PGlite } from '@electric-sql/pglite'
 
 export async function seedNba(db: PGlite) {
   await db.exec(await readFile(new URL('../db/schema.sql', import.meta.url), 'utf8'))
+  await db.exec(await readFile(new URL('../db/007_season_player_impact.sql', import.meta.url), 'utf8'))
   await db.exec(`
     INSERT INTO nba_games (game_id,season,game_date,season_type,home_team_id,home_team,away_team_id,away_team,home_score,away_score)
     VALUES ('g1','2023-24','2023-11-01','Regular Season',1,'AAA',2,'BBB',100,90),
@@ -22,7 +23,11 @@ export async function seedNba(db: PGlite) {
     INSERT INTO nba_team_games (game_id,team_id,team,opponent_id,opponent,points,fg_made,fg_attempted,three_made,three_attempted,ft_attempted,assists,turnovers)
     SELECT game_id,2,'BBB',1,'AAA',90,35,80,5,25,20,15,15 FROM nba_games;
     UPDATE nba_player_games SET ft_made=0,offensive_rebounds=1,defensive_rebounds=rebounds-1,steals=1,blocks=1,personal_fouls=2 WHERE player_id=1;
-    UPDATE nba_team_games SET offensive_rebounds=10,ft_made=10;
+    UPDATE nba_team_games SET offensive_rebounds=10,ft_made=10,defensive_rebounds=30,rebounds=40,steals=6,blocks=4,personal_fouls=20;
+    INSERT INTO season_player_impact(league,player_id,season,stage,metric,value,games_played,source_url,model_version)
+      VALUES ('NBA',1,2023,'Regular Season','PER',21,2,'https://example.com/test','test'),
+             ('NBA',1,2023,'Combined','OpenRAPM',4.5,2,'https://example.com/test','test'),
+             ('NBA',1,2024,'Regular Season','PER',22,2,'https://example.com/test','test');
   `)
 }
 
@@ -38,6 +43,7 @@ export async function seedWnba(db: PGlite) {
 export async function seedNfl(db: PGlite) {
   await db.exec(await readFile(new URL('../db/003_nfl.sql',import.meta.url),'utf8'))
   await db.exec(await readFile(new URL('../db/005_nfl_kicking_completeness.sql',import.meta.url),'utf8'))
+  await db.exec(await readFile(new URL('../db/006_nfl_advanced_components.sql',import.meta.url),'utf8'))
   await db.exec(`
     INSERT INTO nfl_games(game_id,season,game_date,season_type,home_team,away_team,home_score,away_score)
     VALUES ('n1',2023,'2023-09-01','Regular Season','KC','BUF',30,20),
@@ -52,8 +58,8 @@ export async function seedNfl(db: PGlite) {
       ('n1','m','Missing','KC','BUF',10,100,1,NULL,NULL,NULL,NULL);
     INSERT INTO nfl_team_games(game_id,team,opponent,points,points_allowed,passing_attempts,passing_yards,passing_touchdowns,interceptions_thrown,rushing_attempts,rushing_yards)
     SELECT game_id,'KC','BUF',30,20,20,160,2,1,25,100 FROM nfl_games;
-    UPDATE nfl_player_games SET completions=5,sacks_taken=2 WHERE player_id='q' AND game_id='n1';
-    UPDATE nfl_player_games SET completions=15,sacks_taken=3 WHERE player_id='q' AND game_id='n2';
+    UPDATE nfl_player_games SET completions=5,sacks_taken=2,sack_yards_lost=12,passing_epa=4,passing_air_yards=90,passing_first_downs=4 WHERE player_id='q' AND game_id='n1';
+    UPDATE nfl_player_games SET completions=15,sacks_taken=3,sack_yards_lost=20,passing_epa=-3,passing_air_yards=180,passing_first_downs=8 WHERE player_id='q' AND game_id='n2';
     UPDATE nfl_player_games SET rushing_yards=5,rushing_attempts=1,receiving_touchdowns=1,rushing_touchdowns=0 WHERE player_id='r' AND game_id='n1';
     UPDATE nfl_player_games SET rushing_yards=10,rushing_attempts=2,receiving_touchdowns=1,rushing_touchdowns=0 WHERE player_id='r' AND game_id='n2';
   `)

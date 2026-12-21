@@ -1,5 +1,5 @@
 import { searchPageLimit } from './graphLimits.js'
-import { gameAdvancedSql, groupedGameRate, advancedDefinition } from './advancedStats.js'
+import { basketballContextJoins, gameAdvancedSql, groupedGameRate, advancedDefinition } from './advancedStats.js'
 import { pool } from './db.js'
 import { coverageFor, WNBA_PLAYER_COVERAGE, WNBA_TEAM_COVERAGE, seasonLabel } from './wnbaCoverage.js'
 
@@ -201,7 +201,7 @@ export async function searchWnba(body: SearchBody){
   const coverage=coverageFor(body.searchType,activeStats,Math.min(...dbYears),Math.max(...dbYears))
   const useCareerYear=isPlayer&&body.careerYearOperator!==undefined&&body.careerYearOperator!=='Any'&&careerYearNumber(body.careerYearValue)!==undefined
   const {sql,values}=buildWhere(body,alias,statMap,true,coverage.startYear); const limit=searchPageLimit(body.limit, 100, 500, body.graphPage); const offset=Math.max(body.offset??0,0)
-  const from=isPlayer ? `wnba_player_games p JOIN wnba_games g ON g.game_id=p.game_id${useCareerYear?' JOIN career_seasons cy ON cy.player_id=p.player_id AND cy.season=g.season':''}` : `wnba_team_games t JOIN wnba_games g ON g.game_id=t.game_id JOIN wnba_team_games opp ON opp.game_id=t.game_id AND opp.team_id<>t.team_id`
+  const from=isPlayer ? `wnba_player_games p JOIN wnba_games g ON g.game_id=p.game_id${basketballContextJoins('WNBA','Player','p')}${useCareerYear?' JOIN career_seasons cy ON cy.player_id=p.player_id AND cy.season=g.season':''}` : `wnba_team_games t JOIN wnba_games g ON g.game_id=t.game_id JOIN wnba_team_games opp ON opp.game_id=t.game_id AND opp.team_id<>t.team_id${basketballContextJoins('WNBA','Team','t')}`
   const entity=isPlayer?'p.player_name':'t.team'; const team=`${alias}.team`; const opponent=`${alias}.opponent`; const json=isPlayer?playerJson:teamJson
   const queryPrefix=useCareerYear?`WITH ${wnbaCareerSeasonCte} `:''
   if (body.groupByPlayer && isPlayer) {

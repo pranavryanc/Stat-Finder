@@ -34,6 +34,7 @@ export type GameRecord = {
   result: 'W' | 'L' | 'D'
   finalScore: string
   stats: Record<string, number>
+  statSources?: Record<string,{sourceUrl:string;modelVersion:string}>
   scope?: SearchScope
   gamesPlayed?: number
   seasonsPlayed?: number
