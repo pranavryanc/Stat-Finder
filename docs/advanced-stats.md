@@ -87,3 +87,24 @@ in-memory PostgreSQL fixture using the committed NBA schema. It does not query
 Railway. `npm run build:all` checks web and API compilation. CI runs both.
 Production-scale query timing, live coverage, existing WNBA/NFL search results,
 and browser interaction still need staging verification before deployment.
+
+## Phase 2 — cross-league registry and graph preview
+
+- NBA now includes assists, steals, blocks and turnovers per 36 minutes using
+  the existing conservative field-coverage boundaries.
+- WNBA uses the six basketball box-score ratios and six per-40-minute player
+  rates (1997+ policy). The WNBA schema is inferred, not live-verified.
+- NFL uses a conservative 1999+ policy for passing yards/attempt, passing TD
+  and interception rates, player adjusted yards/attempt (passing yards +
+  20 × TD − 45 × INT, divided by attempts), catch rate, yards/target, and
+  team rush yards/attempt. Fraction filters use decimal values. Missing
+  components invalidate an aggregate; pre-1999 rows are not used in rates.
+  Earlier historical rows are retained for existing stats.
+- Chart preview is an opt-in scatter plot of the currently displayed search
+  page (including grouped results), with selectable axes and a visible
+  omitted-value count. It does not average rates or claim full-league
+  coverage. Complete chronological series/rolling windows need a dedicated,
+  bounded backend endpoint before implementation.
+- NBA on-court ratings/PER/BPM/VORP and NFL EPA/success rate remain deferred
+  pending source, definition, and completeness validation. No ingestion or
+  schema changes were made.
