@@ -205,3 +205,82 @@ below is deliberately not a production loader; it validates a normalized,
 authorized export before any future migration or import:
 
 `python scripts/validate_impact_metrics.py authorized-export.csv`
+
+## Phase 5: contextual metrics and full-season impact values
+
+This branch adds contextual basketball box-score metrics and NFL source
+components. It requires **additive migrations 006 and 007 before deployment**.
+Neither migration, backfill, nor production deployment has been executed.
+
+### Basketball
+
+Team Four Factors include offensive/defensive rebound percentage, total rebound
+percentage, FTM/FGA, opponent eFG%, opponent turnover percentage, opponent
+FTM/FGA and opponent offensive rebound percentage. Player Impact Estimate uses
+the NBA box-score contributions divided by the game contributions from both
+teams. Player usage, assist, rebound, steal/block percentages and six per-100
+possession rates are explicitly **box-score estimates**, not tracked on-court
+values. A game duration is inferred only when both teams' played-player minutes
+agree with a regulation-plus-overtime total. Pace is possessions normalized to
+48 minutes (NBA) or 40 (WNBA). Historical eligibility begins at 1985 NBA / 1997
+WNBA; actual availability depends on complete stored inputs. Career and
+multi-game estimates use additive event and exposure components rather than
+average percentages. Context joins should be benchmarked against production-size
+read-only staging data before shipping.
+
+### Football
+
+Includes completion rate, share of team rushing attempts and gross passing
+yards, team first downs and turnovers per 100 pass/rush attempts, and
+nflverse-source player NY/A, ANY/A, EPA per attempt+sack/carry/target, air yards
+per attempt/target, YAC per reception and first-down rates. Source-dependent
+components are nullable and conservatively start in 2001. EPA is the provider's
+weekly total divided by the corresponding recorded opportunity denominator;
+it is not CPOE or full dropback EPA including scrambles. Sack yardage is
+normalized to loss magnitude. Sources:
+https://nflreadr.nflverse.com/articles/dictionary_player_stats.html and
+https://github.com/nflverse/nflfastR/blob/master/data-raw/nfl_stats_variables.json.
+
+### Season impact
+
+The curated season table supports PER, OWS, DWS, WS, WS/48 or WS/40, BPM,
+OBPM, DBPM, VORP, RAPM/O-RAPM/D-RAPM, EPM, DPM, LEBRON and its components,
+and combined-stage OpenRAPM variants. These are searchable only for appropriate
+full-season player searches; partial splits, grouped career extrapolation and
+mixing regular/playoff model scopes are prohibited. Values are absent until a
+curated source/calculation is imported. Graph details link the stored source
+and model version. OpenRAPM's code is MIT but published ratings have separate
+terms (https://github.com/bbstats/openrapm/blob/main/LICENSE-RATINGS.md);
+do not bulk copy or mirror them without permission. No provider ratings are
+bundled. PER and RAPM calculation scripts are independent implementations;
+validate complete inputs, reference seasons and model methodology before using
+their output. PER follows
+https://www.basketball-reference.com/about/per.html with minutes-weighted league
+normalization; RAPM is a possession-weighted two-sided ridge fit, not a
+proprietary prior-informed model. Win Shares, BPM, EPM, DPM and LEBRON require
+authorized source exports (or independently implemented and validated models
+where appropriate). CPOE, success rate, tracking metrics and official
+on/off require further verified play-by-play/lineup data.
+
+### Migration and backfill checklist (staging first)
+
+1. Back up the database; verify the migration target and use a disposable clone.
+2. Apply db/006_nfl_advanced_components.sql and db/007_season_player_impact.sql
+   transactionally to staging. Existing game data is not replaced.
+3. Run `python scripts/backfill_nfl_advanced.py --start 2001 --end 2026`
+   using a read-only staging role; investigate every mismatched row and only
+   then use the separately approved `--apply` flag. Review field presence.
+4. Calculate PER using `scripts/calculate_per.py --help`; obtain independent
+   verified game counts and cross-check values. Calculate RAPM using
+   `scripts/calculate_rapm.py --help` and authorized complete stints. Validate
+   curated CSV files with `scripts/import_season_impact.py FILE.csv`; explicit
+   `--apply --authorized-source` is required for imports.
+5. Run the generated coverage audit read-only, compare historical samples and
+   benchmark large game/season/career and graph searches; do not advertise
+   dates as complete merely because fields exist.
+6. Only after approval, migrate production first, validate backfill and deploy
+   API/web and the new ingestion code. Feature previews are disabled.
+
+Checks: `npm run build:all`, `npm test`, and
+`python tests/test_impact_calculations.py`. The Python RAPM calculation needs
+NumPy (also a pandas dependency).
