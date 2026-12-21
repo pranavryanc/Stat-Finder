@@ -1,3 +1,4 @@
+import { advancedDefinitions, advancedDefinition } from '../server/advancedStats'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { getNbaBoxScore, getNbaMeta, getNbaNearestCalendarDay, searchNba, searchNbaAggregate, type NbaCoverage } from './services/nbaApi'
 import {
@@ -159,6 +160,7 @@ export default function App() {
             : nflAggregateStatDefinitions.Season?.Team) ?? [])
         : (nflAggregateStatDefinitions[searchScope]?.[searchType] ?? [])
   const rawDefs = useMemo(() => {
+    if (sport === 'NBA') return [...baseRawDefs, ...advancedDefinitions(sport, searchType)]
     if (sport !== 'NFL' || searchType !== 'Player') return baseRawDefs
     const totalKey = nflFantasyKey(nflReceptionScoring, nflPassingTdPoints)
     const perGameKey = nflFantasyKey(nflReceptionScoring, nflPassingTdPoints, true)
@@ -857,7 +859,7 @@ function ExplorePage({ onTrySearch }: { onTrySearch:(search:ExploreSearch, selec
   const visible=category==='All'?sportSearches:sportSearches.filter(search=>search.category===category)
 
   const conditionText=(search:ExploreSearch)=>search.conditions.map(condition=>{
-    const def=statDefinitions[search.sport === 'WNBA' ? 'NBA' : search.sport][search.searchType].find(item=>item.key===condition.statistic)
+    const def=[...statDefinitions[search.sport][search.searchType],...advancedDefinitions(search.sport,search.searchType)].find(item=>item.key===condition.statistic)
     const op={gte:'≥',eq:'=',lte:'≤',between:'Between',any:''}[condition.operator]
     return `${def?.label ?? condition.statistic} ${op} ${condition.value ?? ''}${condition.operator==='between'?`–${condition.secondValue ?? ''}`:''}`
   })
@@ -888,7 +890,7 @@ function HistoryPage({entries,onRerun,onEdit,onDelete,onClear,onExplore}:{entrie
   const conditionLabel=(entry:SearchHistoryEntry,condition:StatCondition)=>{
     const entryScope=entry.searchScope ?? 'Game'
     const entryDefs=entryScope==='Game'?statDefinitions[entry.sport === 'WNBA' ? 'NBA' : entry.sport][entry.searchType]:(entry.sport==='NFL'?(nflAggregateStatDefinitions[entryScope]?.[entry.searchType]??[]):(aggregateStatDefinitions[entryScope]?.[entry.searchType]??[]))
-    const def=entryDefs.find(item=>item.key===condition.statistic)
+    const def=[...entryDefs,...advancedDefinitions(entry.sport,entry.searchType)].find(item=>item.key===condition.statistic)
     const op={gte:'≥',eq:'=',lte:'≤',between:'Between',any:''}[condition.operator]
     return `${def?.label ?? condition.statistic} ${op} ${condition.value ?? ''}${condition.operator==='between'?`–${condition.secondValue ?? ''}`:''}`
   }
@@ -966,7 +968,7 @@ function ResultCard({ record, conditions, defs, closestInfo, sortBy, sortLabel, 
 }
 
 function PlayerTotalsTable({ rows, conditions, defs, rateStatistics, scope, sortBy, sortDirection, onSort }: { rows: PlayerAggregate[]; conditions: StatCondition[]; defs: {key:string;label:string}[]; rateStatistics: Set<string>; scope: SearchScope; sortBy:string; sortDirection:SortDirection; onSort:(key:string)=>void }) {
-  const formatValue = (value:number) => Number.isInteger(value) ? value.toLocaleString() : value.toLocaleString(undefined,{maximumFractionDigits:2})
+  const formatValue = (value:number) => Number.isInteger(value) ? value.toLocaleString() : value.toLocaleString(undefined,{maximumFractionDigits:3})
   const periodLabel = scope === 'Season' ? 'Seasons' : 'Games'
   const totalCount = (row:PlayerAggregate) => scope === 'Season' ? row.totalSeasons ?? row.games : row.totalGames ?? row.games
   const matchingCount = (row:PlayerAggregate) => scope === 'Season' ? row.seasons ?? row.games : row.games
@@ -976,8 +978,8 @@ function PlayerTotalsTable({ rows, conditions, defs, rateStatistics, scope, sort
   const header = (label:string,key:string,right=false) => <button type="button" onClick={()=>onSort(key)} className={`inline-flex items-center gap-1 rounded-md text-left transition hover:text-cyan-200 focus:outline-none focus:ring-2 focus:ring-cyan-400/60 ${right?'justify-end':''}`} aria-label={`Sort by ${label}${sortBy===key?`, currently ${sortDirection==='asc'?'ascending':'descending'}`:''}`}>{label}<span className={sortBy===key?'text-cyan-300':'text-slate-700'}>{sortBy===key?(sortDirection==='asc'?'↑':'↓'):'↕'}</span></button>
   return <div className="mt-5 overflow-x-auto rounded-2xl border border-white/8 bg-black/20">
     <table className="w-full min-w-max text-left text-sm">
-      <thead className="bg-white/[.035] text-[11px] font-bold uppercase tracking-wider text-slate-500"><tr><th className="px-4 py-3">{header('Player','entity')}</th>{scope==='Season'&&<><th className="px-4 py-3 text-right">{header('Total Games','totalGames',true)}</th><th className="px-4 py-3 text-right">{header('% Games','percentGames',true)}</th></>}<th className="px-4 py-3 text-right">{header(`Total ${periodLabel}`,totalKey,true)}</th><th className="px-4 py-3 text-right">{header(`% ${periodLabel}`,percentKey,true)}</th>{scope==='Season'&&<th className="px-4 py-3 text-right">{header('Matching Games','matchingGames',true)}</th>}<th className="px-4 py-3 text-right">{header(`Matching ${periodLabel}`,matchingKey,true)}</th>{conditions.map(condition=>{const label=defs.find(definition=>definition.key===condition.statistic)?.label??condition.statistic;return <th key={condition.statistic} className="px-4 py-3 text-right">{header(rateStatistics.has(condition.statistic)?`Avg. ${label}`:`Total ${label}`,condition.statistic,true)}</th>})}</tr></thead>
-      <tbody className="divide-y divide-white/5">{rows.map(row=>{const total=totalCount(row);const matching=matchingCount(row);const percentage=total?100*matching/total:0;const gameTotal=row.totalGames??row.games;const gameMatch=row.games;return <tr key={row.playerId} className="hover:bg-white/[.025]"><th scope="row" className="whitespace-nowrap px-4 py-3 font-bold text-slate-100">{row.playerName}</th>{scope==='Season'&&<><td className="px-4 py-3 text-right tabular-nums text-slate-400">{gameTotal.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums text-slate-400">{gameTotal?`${(100*gameMatch/gameTotal).toLocaleString(undefined,{maximumFractionDigits:1})}%`:'—'}</td></>}<td className="px-4 py-3 text-right tabular-nums text-slate-400">{total.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums text-slate-400">{total?`${percentage.toLocaleString(undefined,{maximumFractionDigits:1})}%`:'—'}</td>{scope==='Season'&&<td className="px-4 py-3 text-right tabular-nums text-slate-400">{gameMatch.toLocaleString()}</td>}<td className="px-4 py-3 text-right tabular-nums text-slate-400">{matching.toLocaleString()}</td>{conditions.map(condition=><td key={condition.statistic} className="px-4 py-3 text-right font-semibold tabular-nums text-cyan-200">{row.stats[condition.statistic] === undefined ? '—' : formatValue(row.stats[condition.statistic])}</td>)}</tr>})}</tbody>
+      <thead className="bg-white/[.035] text-[11px] font-bold uppercase tracking-wider text-slate-500"><tr><th className="px-4 py-3">{header('Player','entity')}</th>{scope==='Season'&&<><th className="px-4 py-3 text-right">{header('Total Games','totalGames',true)}</th><th className="px-4 py-3 text-right">{header('% Games','percentGames',true)}</th></>}<th className="px-4 py-3 text-right">{header(`Total ${periodLabel}`,totalKey,true)}</th><th className="px-4 py-3 text-right">{header(`% ${periodLabel}`,percentKey,true)}</th>{scope==='Season'&&<th className="px-4 py-3 text-right">{header('Matching Games','matchingGames',true)}</th>}<th className="px-4 py-3 text-right">{header(`Matching ${periodLabel}`,matchingKey,true)}</th>{conditions.map(condition=>{const label=defs.find(definition=>definition.key===condition.statistic)?.label??condition.statistic;return <th key={condition.statistic} className="px-4 py-3 text-right">{header(advancedDefinition(condition.statistic)?label:rateStatistics.has(condition.statistic)?`Avg. ${label}`:`Total ${label}`,condition.statistic,true)}</th>})}</tr></thead>
+      <tbody className="divide-y divide-white/5">{rows.map(row=>{const total=totalCount(row);const matching=matchingCount(row);const percentage=total?100*matching/total:0;const gameTotal=row.totalGames??row.games;const gameMatch=row.games;return <tr key={row.playerId} className="hover:bg-white/[.025]"><th scope="row" className="whitespace-nowrap px-4 py-3 font-bold text-slate-100">{row.playerName}</th>{scope==='Season'&&<><td className="px-4 py-3 text-right tabular-nums text-slate-400">{gameTotal.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums text-slate-400">{gameTotal?`${(100*gameMatch/gameTotal).toLocaleString(undefined,{maximumFractionDigits:1})}%`:'—'}</td></>}<td className="px-4 py-3 text-right tabular-nums text-slate-400">{total.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums text-slate-400">{total?`${percentage.toLocaleString(undefined,{maximumFractionDigits:1})}%`:'—'}</td>{scope==='Season'&&<td className="px-4 py-3 text-right tabular-nums text-slate-400">{gameMatch.toLocaleString()}</td>}<td className="px-4 py-3 text-right tabular-nums text-slate-400">{matching.toLocaleString()}</td>{conditions.map(condition=><td key={condition.statistic} className="px-4 py-3 text-right font-semibold tabular-nums text-cyan-200">{row.stats[condition.statistic] == null ? '—' : formatValue(row.stats[condition.statistic])}</td>)}</tr>})}</tbody>
     </table>
   </div>
 }
