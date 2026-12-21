@@ -547,13 +547,14 @@ function record(row: any, body: Body) {
     sport: 'NFL',
     searchType: body.searchType,
     scope: 'Game',
+    entityId: String(body.searchType === 'Player' ? row.player_id : row.team),
     entityName:
       body.searchType === 'Player'
         ? row.player_name
         : row.team,
     team: row.team,
     opponent: row.opponent,
-    date: String(row.game_date).slice(0, 10),
+    date: (row.game_date instanceof Date ? [row.game_date.getFullYear(),String(row.game_date.getMonth()+1).padStart(2,'0'),String(row.game_date.getDate()).padStart(2,'0')].join('-') : String(row.game_date).slice(0,10)),
     season: String(row.season),
     gameStage: row.season_type,
     homeAway: home ? 'Home' : 'Away',

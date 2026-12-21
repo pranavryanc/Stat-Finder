@@ -1139,6 +1139,7 @@ function rec(
       body.scope,
     entityName:
       row.entity_name,
+    entityId: String(row.row_id),
     team:
       row.team,
     opponent: '—',

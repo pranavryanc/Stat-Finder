@@ -181,7 +181,7 @@ export async function searchNba(body: SearchBody){
   const sortColumns:Record<string,string>={date:'g.game_date',entity:entity,team:team,opponent:opponent,season:'g.season',result:`CASE WHEN ${alias}.team = g.home_team THEN g.home_score-g.away_score ELSE g.away_score-g.home_score END`,...statMap}
   const sortColumn=sortColumns[body.sortBy??'date']??'g.game_date'
   const sortDirection=body.sortDirection==='asc'?'ASC':'DESC'
-  const rows=await pool.query(`${queryPrefix}SELECT ${alias}.game_id, ${entity} AS entity_name, ${team} AS team, ${opponent} AS opponent, g.game_date, g.season, g.season_type, g.home_team, g.away_team, g.home_score, g.away_score, ${json} AS stats${useCareerYear?', cy.career_year AS career_year':''} FROM ${from} ${sql} ORDER BY ${sortColumn} ${sortDirection} NULLS LAST, g.game_date DESC, ${entity} ASC LIMIT $${values.length+1} OFFSET $${values.length+2}`,[...values,limit,offset])
+  const rows=await pool.query(`${queryPrefix}SELECT ${alias}.game_id, ${entity} AS entity_name, ${isPlayer?'p.player_id::text':'t.team'} AS entity_id, ${team} AS team, ${opponent} AS opponent, g.game_date, g.season, g.season_type, g.home_team, g.away_team, g.home_score, g.away_score, ${json} AS stats${useCareerYear?', cy.career_year AS career_year':''} FROM ${from} ${sql} ORDER BY ${sortColumn} ${sortDirection} NULLS LAST, g.game_date DESC, ${entity} ASC LIMIT $${values.length+1} OFFSET $${values.length+2}`,[...values,limit,offset])
   const total=count.rows[0]?.count??0
   const records=rows.rows.map(r=>toRecord(r,body.searchType))
   let closest:any[]=[]
@@ -189,7 +189,7 @@ export async function searchNba(body: SearchBody){
   if(total===0 && activeConditions.length){
     const base=buildWhere(body,alias,statMap,false,coverage.startYear)
     const distanceOrder=buildDistanceOrder(activeConditions,statMap,base.values.length)
-    const candidates=await pool.query(`${queryPrefix}SELECT ${alias}.game_id, ${entity} AS entity_name, ${team} AS team, ${opponent} AS opponent, g.game_date, g.season, g.season_type, g.home_team, g.away_team, g.home_score, g.away_score, ${json} AS stats, ${distanceOrder.distanceSql} AS normalized_distance, ${distanceOrder.metSql} AS conditions_met FROM ${from} ${base.sql} ORDER BY normalized_distance ASC, conditions_met DESC, g.game_date DESC LIMIT 5`,[...base.values,...distanceOrder.values])
+    const candidates=await pool.query(`${queryPrefix}SELECT ${alias}.game_id, ${entity} AS entity_name, ${isPlayer?'p.player_id::text':'t.team'} AS entity_id, ${team} AS team, ${opponent} AS opponent, g.game_date, g.season, g.season_type, g.home_team, g.away_team, g.home_score, g.away_score, ${json} AS stats, ${distanceOrder.distanceSql} AS normalized_distance, ${distanceOrder.metSql} AS conditions_met FROM ${from} ${base.sql} ORDER BY normalized_distance ASC, conditions_met DESC, g.game_date DESC LIMIT 5`,[...base.values,...distanceOrder.values])
     closest=candidates.rows.map(r=>{
       const record=toRecord(r,body.searchType)
       const explanations=activeConditions.map(c=>explainClosestCondition(record.stats,c))
@@ -203,7 +203,7 @@ export async function searchNba(body: SearchBody){
 
 function toRecord(r:any, searchType:'Player'|'Team'){
   const isHome=r.team===r.home_team; const teamScore=isHome?r.home_score:r.away_score; const oppScore=isHome?r.away_score:r.home_score
-  return {id:`NBA-${searchType}-${r.game_id}-${r.entity_name}`,gameId:r.game_id,sport:'NBA',searchType,entityName:r.entity_name,team:r.team,opponent:r.opponent,date:String(r.game_date).slice(0,10),season:r.season,gameStage:r.season_type,homeAway:isHome?'Home':'Away',result:teamScore>oppScore?'W':teamScore<oppScore?'L':'D',finalScore:`${teamScore}-${oppScore}`,careerYear:r.career_year===null||r.career_year===undefined?undefined:Number(r.career_year),stats:r.stats}
+  return {id:`NBA-${searchType}-${r.game_id}-${r.entity_name}`,gameId:r.game_id,sport:'NBA',searchType,entityName:r.entity_name,entityId:String(r.entity_id),team:r.team,opponent:r.opponent,date:(r.game_date instanceof Date ? [r.game_date.getFullYear(),String(r.game_date.getMonth()+1).padStart(2,'0'),String(r.game_date.getDate()).padStart(2,'0')].join('-') : String(r.game_date).slice(0,10)),season:r.season,gameStage:r.season_type,homeAway:isHome?'Home':'Away',result:teamScore>oppScore?'W':teamScore<oppScore?'L':'D',finalScore:`${teamScore}-${oppScore}`,careerYear:r.career_year===null||r.career_year===undefined?undefined:Number(r.career_year),stats:r.stats}
 }
 
 
