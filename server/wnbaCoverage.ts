@@ -1,3 +1,4 @@
+import { advancedFor } from './advancedStats.js'
 export type WnbaSearchType = 'Player' | 'Team'
 
 export type CoverageRule = {
@@ -51,6 +52,11 @@ export const WNBA_TEAM_COVERAGE: Record<string, CoverageRule> = {
   personalFouls: { start: 1997, label: 'Personal Fouls' },
   pointDifferential: { start: 1997, label: 'Point Differential' },
   opponentPoints: { start: 1997, label: 'Opponent Points' },
+}
+
+for (const entity of ['Player','Team'] as const) {
+  const registry=entity==='Player'?WNBA_PLAYER_COVERAGE:WNBA_TEAM_COVERAGE
+  for (const stat of advancedFor('WNBA',entity)) registry[stat.key]={start:stat.coverage[entity]!,label:stat.label}
 }
 
 export function seasonLabel(start: number) {
